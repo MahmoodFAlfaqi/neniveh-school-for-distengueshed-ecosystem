@@ -607,17 +607,19 @@ export default function EventsPage() {
               Discover and join school events
             </p>
           </div>
-          <Button
-            onClick={() => setShowCreateForm(!showCreateForm)}
-            data-testid="button-create-event"
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Create Event
-          </Button>
+          {currentUser && currentUser.role !== "visitor" && (
+            <Button
+              onClick={() => setShowCreateForm(!showCreateForm)}
+              data-testid="button-create-event"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Create Event
+            </Button>
+          )}
         </div>
 
         {/* Create Event Form */}
-        {showCreateForm && (
+        {showCreateForm && currentUser?.role !== "visitor" && (
           <Card data-testid="card-create-event">
             <CardHeader>
               <CardTitle>Create New Event</CardTitle>

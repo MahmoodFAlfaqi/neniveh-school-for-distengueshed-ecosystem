@@ -1,4 +1,5 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ParliamentBadge } from "@/components/ParliamentBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,6 +44,7 @@ type Student = {
   credibilityScore: number;
   reputationScore: number;
   avatarUrl?: string;
+  isParliamentMember?: boolean;
 };
 
 export default function ClassDetail() {
@@ -156,7 +158,10 @@ export default function ClassDetail() {
                           <AvatarFallback>{getUserInitials(student.name)}</AvatarFallback>
                         </Avatar>
                         <div className="flex-1 min-w-0">
-                          <p className="font-semibold truncate">{student.name}</p>
+                          <p className="font-semibold flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{student.name}</span>
+                            {student.isParliamentMember && <ParliamentBadge compact />}
+                          </p>
                           <p className="text-sm text-muted-foreground truncate">
                             @{student.username}
                           </p>

@@ -9,11 +9,19 @@ import { seedScopes } from "./seed-scopes";
 import { storage } from "./storage";
 import { pool } from "./db";
 import { testEmailConnection } from "./email";
+import { ensureSchema } from "./ensure-schema";
 
 const app = express();
 
 // Trust proxy - Required for secure cookies to work in production behind Replit's proxy
-app.set('trust proxy', 1);
+// Number of proxies in front of the app. The one-complaint-per-IP rule depends on this being
+// right: too low and everyone shares the proxy's IP, too high and people can fake their IP.
+// Check with GET /api/admin/ip-check after deploying.
+app.set('trust proxy', Number.parseInt(process.env.TRUST_PROXY_HOPS || "1", 10) || 1);
+
+if (process.env.NODE_ENV === "production" && !process.env.SESSION_SECRET) {
+  console.warn("[SECURITY] SESSION_SECRET is not set; sessions are signed with a public default. Set it in Secrets.");
+}
 
 // Cookie parser middleware (for remember-me tokens)
 app.use(cookieParser());
@@ -159,6 +167,9 @@ app.use((req, res, next) => {
   if (!emailConfigured) {
     console.warn("[STARTUP] Email functionality is disabled - password reset emails will not be sent");
   }
+
+  // Add new columns/tables before anything queries them
+  await ensureSchema();
 
   const server = await registerRoutes(app);
 

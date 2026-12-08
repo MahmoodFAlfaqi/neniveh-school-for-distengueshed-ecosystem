@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Switch, Route, Redirect, Link, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -8,6 +8,8 @@ import { SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sid
 import { ThemeProvider, useTheme } from "@/contexts/theme";
 import { AppSidebar } from "@/components/app-sidebar";
 import { LanguageProvider, useI18n } from "@/lib/i18n";
+import { useSiteMode } from "@/hooks/use-site-mode";
+import { Hourglass } from "lucide-react";
 import AuthPage from "@/pages/auth";
 import NotFound from "@/pages/not-found";
 
@@ -31,14 +33,26 @@ const SupportPage = lazy(() => import("@/pages/support"));
 const StudySourcesPage = lazy(() => import("@/pages/study-sources"));
 const LegalPage = lazy(() => import("@/pages/legal"));
 const AdminReportsPage = lazy(() => import("@/pages/admin-reports"));
+const AdminComplaintsPage = lazy(() => import("@/pages/admin-complaints"));
+const ComplaintPage = lazy(() => import("@/pages/complaint"));
 
 type User = {
   id: string;
   name: string;
   email: string;
   role: string;
+  isParliamentMember?: boolean;
   theme?: "light" | "dark" | "system";
 };
+
+// Who may open a page. The server enforces this too; the guard just avoids showing
+// admin forms with empty data to people who can't use them.
+type Access = "any" | "admin" | "complaints";
+function canOpen(user: User, access: Access) {
+  if (access === "admin") return user.role === "admin";
+  if (access === "complaints") return user.role === "admin" || !!user.isParliamentMember;
+  return true;
+}
 
 // Apply the theme saved on the account once per login (so it follows the user across devices)
 function useAccountTheme(user: User | undefined) {
@@ -60,7 +74,25 @@ function PageSpinner() {
   );
 }
 
-function AppHeader() {
+// Shown to visitors while accounts are closed
+function WaitingBanner() {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-100 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950/60 dark:text-amber-100 md:px-6"
+      role="status"
+      data-testid="banner-waiting-approval"
+    >
+      <Hourglass className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1">{t("site.waiting.short")}</span>
+      <Link href="/complaint" className="shrink-0 font-semibold underline underline-offset-2">
+        {t("nav.complaint")}
+      </Link>
+    </div>
+  );
+}
+
+function AppHeader({ showWaiting }: { showWaiting: boolean }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const [location] = useLocation();
   const { t } = useI18n();
@@ -71,18 +103,22 @@ function AppHeader() {
   }, [location, isMobile, setOpenMobile]);
 
   return (
-    <header className="sticky top-0 z-40 flex items-center gap-3 px-3 md:px-6 h-14 border-b border-border/60 bg-background/95 supports-[backdrop-filter]:md:bg-background/80 supports-[backdrop-filter]:md:backdrop-blur-sm pt-[env(safe-area-inset-top)]">
-      <SidebarTrigger className="h-10 w-10" aria-label={t("menu.open")} data-testid="button-menu" />
-      <h2 className="font-display text-sm font-semibold text-foreground truncate">{t("app.name")}</h2>
-    </header>
+    <div className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] bg-background/95 supports-[backdrop-filter]:md:bg-background/80 supports-[backdrop-filter]:md:backdrop-blur-sm">
+      <header className="flex items-center gap-3 px-3 md:px-6 h-14 border-b border-border/60">
+        <SidebarTrigger className="h-10 w-10" aria-label={t("menu.open")} data-testid="button-menu" />
+        <h2 className="font-display text-sm font-semibold text-foreground truncate">{t("app.name")}</h2>
+      </header>
+      {showWaiting && <WaitingBanner />}
+    </div>
   );
 }
 
-function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
+function AuthenticatedLayout({ children, access = "any" }: { children: React.ReactNode; access?: Access }) {
   const { data: user, isLoading } = useQuery<User>({
     queryKey: ["/api/auth/me"],
   });
   useAccountTheme(user);
+  const { mode } = useSiteMode();
 
   if (isLoading) {
     return <PageSpinner />;
@@ -90,6 +126,10 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
 
   if (!user) {
     return <Redirect to="/auth" />;
+  }
+
+  if (!canOpen(user, access)) {
+    return <Redirect to="/" />;
   }
 
   const style = {
@@ -102,7 +142,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
       <div className="flex h-dvh w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <AppHeader />
+          <AppHeader showWaiting={mode === "complaints" && user.role === "visitor"} />
           <main id="main-content" className="flex-1 overflow-y-auto overscroll-contain bg-background pb-[env(safe-area-inset-bottom)]">
             <Suspense fallback={<PageSpinner />}>{children}</Suspense>
           </main>
@@ -112,7 +152,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   );
 }
 
-const protectedRoutes: Array<[string, React.ComponentType]> = [
+const protectedRoutes: Array<[string, React.ComponentType, Access?]> = [
   ["/", Home],
   ["/news", NewsPage],
   ["/events/:id", EventDetailPage],
@@ -124,8 +164,9 @@ const protectedRoutes: Array<[string, React.ComponentType]> = [
   ["/profile/:userId", ProfilePage],
   ["/profile", ProfilePage],
   ["/settings", SettingsPage],
-  ["/admin/reports", AdminReportsPage],
-  ["/admin", AdminPage],
+  ["/admin/reports", AdminReportsPage, "admin"],
+  ["/admin/complaints", AdminComplaintsPage, "complaints"],
+  ["/admin", AdminPage, "admin"],
   ["/grades/:gradeNumber/:className", ClassDetailPage],
   ["/grades/:gradeNumber", GradeDetailPage],
   ["/grades", GradesPage],
@@ -138,6 +179,13 @@ function Router() {
   return (
     <Switch>
       <Route path="/auth" component={AuthPage} />
+      <Route path="/complaint">
+        {() => (
+          <Suspense fallback={<PageSpinner />}>
+            <ComplaintPage />
+          </Suspense>
+        )}
+      </Route>
       <Route path="/forgot-password">
         {() => (
           <Suspense fallback={<PageSpinner />}>
@@ -145,10 +193,10 @@ function Router() {
           </Suspense>
         )}
       </Route>
-      {protectedRoutes.map(([path, Page]) => (
+      {protectedRoutes.map(([path, Page, access]) => (
         <Route key={path} path={path}>
           {() => (
-            <AuthenticatedLayout>
+            <AuthenticatedLayout access={access}>
               <Page />
             </AuthenticatedLayout>
           )}

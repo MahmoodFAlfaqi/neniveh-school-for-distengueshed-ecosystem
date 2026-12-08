@@ -1,9 +1,17 @@
 import OpenAI from "openai";
 
-const openai = new OpenAI({
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-});
+// Created on first use: without an API key the constructor throws, which used to crash the
+// whole server at startup. Now it only fails the moderation call (handled below).
+let client: OpenAI | null = null;
+function openai(): OpenAI {
+  if (!client) {
+    client = new OpenAI({
+      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+    });
+  }
+  return client;
+}
 
 export interface ModerationResult {
   flagged: boolean;
@@ -26,7 +34,7 @@ export interface EnhancedModerationResult {
 export async function moderateContent(content: string): Promise<ModerationResult> {
   try {
     // Use OpenAI's moderation API
-    const moderation = await openai.moderations.create({
+    const moderation = await openai().moderations.create({
       input: content,
     });
 
@@ -81,7 +89,7 @@ export async function requireModeration(content: string): Promise<void> {
 
 export async function moderateContentEnhanced(content: string, contentType: string): Promise<EnhancedModerationResult> {
   try {
-    const response = await openai.chat.completions.create({
+    const response = await openai().chat.completions.create({
       model: "gpt-5",
       messages: [
         {

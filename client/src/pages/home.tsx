@@ -144,7 +144,7 @@ export default function Home() {
               <div className="flex items-center gap-3">
                 <div className="w-1 h-8 bg-gradient-to-b from-primary to-secondary rounded-full" />
                 <h1 className="text-4xl lg:text-5xl font-bold tracking-tight">
-                  Welcome back{user ? `, ${user.name.split(' ')[0]}` : ''}!
+                  {user && user.role !== "visitor" ? `Welcome back, ${user.name.split(' ')[0]}!` : "Welcome!"}
                 </h1>
               </div>
               <p className="text-base text-muted-foreground max-w-2xl">
@@ -230,14 +230,17 @@ export default function Home() {
                   </div>
                   
                   <div className="space-y-3 flex-1">
+                    {user.role !== "visitor" && (
+                      <div className="bg-background/50 dark:bg-background/30 rounded-lg p-3">
+                        <p className="text-xs text-muted-foreground mb-1">Account Status</p>
+                        <Badge variant="outline" className="text-xs font-medium">
+                          {user.accountStatus}
+                        </Badge>
+                      </div>
+                    )}
                     <div className="bg-background/50 dark:bg-background/30 rounded-lg p-3">
-                      <p className="text-xs text-muted-foreground mb-1">Account Status</p>
-                      <Badge variant="outline" className="text-xs font-medium">
-                        {user.accountStatus}
-                      </Badge>
-                    </div>
-                    <div className="bg-background/50 dark:bg-background/30 rounded-lg p-3">
-                      <p className="text-xs text-muted-foreground mb-1">Participation</p>
+                      {/* This counts the latest community posts, not the user's own */}
+                      <p className="text-xs text-muted-foreground mb-1">Recent community posts</p>
                       <p className="font-semibold text-sm">{recentPosts.length} posts</p>
                     </div>
                     <div className="bg-background/50 dark:bg-background/30 rounded-lg p-3">

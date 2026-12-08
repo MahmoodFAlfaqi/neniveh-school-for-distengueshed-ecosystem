@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { ParliamentBadge } from "@/components/ParliamentBadge";
 import { useRoute, Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,7 @@ type User = {
   credibilityScore: number;
   reputationScore: number;
   accountStatus: "active" | "threatened" | "suspended";
+  isParliamentMember?: boolean;
   createdAt: string;
   // Hexagon tendency charts - Social Personality
   empathy: number | null;
@@ -381,6 +383,7 @@ export default function ProfilePage() {
                   <Badge variant={user.role === "admin" ? "default" : "secondary"}>
                     {user.role}
                   </Badge>
+                  {user.isParliamentMember && <ParliamentBadge />}
                   {user.accountStatus !== "active" && (
                     <Badge variant="destructive">{user.accountStatus}</Badge>
                   )}

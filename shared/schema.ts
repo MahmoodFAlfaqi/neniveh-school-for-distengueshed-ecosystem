@@ -17,6 +17,15 @@ export const punishmentTypeEnum = pgEnum("punishment_type", ["warning", "credibi
 export const reportStatusEnum = pgEnum("report_status", ["pending", "resolved", "dismissed"]);
 export const languageEnum = pgEnum("language", ["en", "ar"]);
 export const themeEnum = pgEnum("theme", ["light", "dark", "system"]);
+export const complaintStatusEnum = pgEnum("complaint_status", ["new", "reviewing", "resolved", "dismissed"]);
+export const complaintCategoryEnum = pgEnum("complaint_category", [
+  "academic",
+  "teachers",
+  "facilities",
+  "safety",
+  "administration",
+  "other",
+]);
 
 // Users table with reputation and credibility
 export const users = pgTable("users", {
@@ -31,6 +40,9 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   role: userRoleEnum("role").notNull().default("student"),
   isSpecialAdmin: boolean("is_special_admin").notNull().default(false), // For initial admin accounts
+
+  // Student Parliament member: a tag any student can wear, set by admins
+  isParliamentMember: boolean("is_parliament_member").notNull().default(false),
   
   // Grade and Class assignment (for students)
   grade: integer("grade"), // 1-6 for grades 1-6, null for admins
@@ -269,6 +281,21 @@ export const settings = pgTable("settings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   key: text("key").notNull().unique(), // e.g., "donationUrl"
   value: text("value"), // The actual value (e.g., URL to donation page)
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Anonymous complaints. No account needed; one per sender, tracked by a keyed hash of the IP
+// (the raw IP is never stored).
+export const complaints = pgTable("complaints", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  category: complaintCategoryEnum("category").notNull().default("other"),
+  subject: text("subject"),
+  message: text("message").notNull(),
+  grade: integer("grade"), // optional, 1-6
+  ipHash: text("ip_hash").notNull().unique(),
+  status: complaintStatusEnum("status").notNull().default("new"),
+  adminNotes: text("admin_notes"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
@@ -622,6 +649,7 @@ export const insertUserSchema = createInsertSchema(users)
     reputationScore: true,
     accountStatus: true,
     isSpecialAdmin: true, // Only set programmatically for special admins
+    isParliamentMember: true, // Only admins can set this
     name: true, // Derived from username, not provided by user
     role: true, // Auto-set to student
     grade: true, // Set from adminStudentId lookup
@@ -929,3 +957,7 @@ export const sessions = pgTable("session", {
   sess: json("sess").notNull(),
   expire: timestamp("expire", { precision: 6 }).notNull(),
 });
+
+export type Complaint = typeof complaints.$inferSelect;
+export type ComplaintStatus = (typeof complaintStatusEnum.enumValues)[number];
+export type ComplaintCategory = (typeof complaintCategoryEnum.enumValues)[number];

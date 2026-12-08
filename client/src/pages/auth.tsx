@@ -9,12 +9,97 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AlertCircle, Eye, EyeOff, ShieldCheck, User, Users, GraduationCap } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { AlertCircle, Eye, EyeOff, ShieldCheck, User, Users, GraduationCap, Hourglass, MessageSquareWarning, Loader2 } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PublicToolbar } from "@/components/PublicToolbar";
+import { useSiteMode } from "@/hooks/use-site-mode";
+import { useI18n } from "@/lib/i18n";
 
 type RoleType = "student" | "teacher" | "admin" | "visitor" | null;
 
+/*
+ * While the site waits for the principal's approval it only offers visitor access and the
+ * anonymous complaint form. Staff can still reach the full sign-in at /auth?staff
+ */
 export default function AuthPage() {
+  const { mode, isLoading } = useSiteMode();
+  const staff = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("staff");
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center" role="status">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (mode === "complaints" && !staff) return <WaitingForApproval />;
+  return <FullAuthPage />;
+}
+
+function WaitingForApproval() {
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const { t } = useI18n();
+
+  const visitorMutation = useMutation({
+    mutationFn: async () => apiRequest("POST", "/api/auth/visitor", {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      navigate("/");
+    },
+    onError: (error: Error) => {
+      toast({ title: t("common.error"), description: error.message, variant: "destructive" });
+    },
+  });
+
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-gradient-to-br from-background via-background to-primary/10 px-4 py-8">
+      <div className="flex w-full max-w-md justify-end">
+        <PublicToolbar />
+      </div>
+      <Card className="w-full max-w-md shadow-lg">
+        <CardHeader className="space-y-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-secondary text-lg font-bold text-primary-foreground">
+            SC
+          </div>
+          <CardTitle className="text-3xl font-bold">{t("app.short")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Alert className="border-amber-500/40 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100" data-testid="alert-waiting-approval">
+            <Hourglass className="h-4 w-4 !text-current" aria-hidden="true" />
+            <AlertTitle>{t("site.waiting.title")}</AlertTitle>
+            <AlertDescription className="text-sm">{t("site.waiting.desc")}</AlertDescription>
+          </Alert>
+
+          <Button
+            className="h-auto w-full justify-start gap-3 py-4 text-start"
+            onClick={() => visitorMutation.mutate()}
+            disabled={visitorMutation.isPending}
+            data-testid="button-visitor-access"
+          >
+            {visitorMutation.isPending ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Users className="h-5 w-5" aria-hidden="true" />}
+            <span>
+              <span className="block font-semibold">{visitorMutation.isPending ? t("auth.visitor.entering") : t("auth.visitor.title")}</span>
+              <span className="block text-xs font-normal opacity-85">{t("auth.visitor.desc")}</span>
+            </span>
+          </Button>
+
+          <Button asChild variant="outline" className="h-auto w-full justify-start gap-3 py-4 text-start">
+            <Link href="/complaint" data-testid="link-complaint">
+              <MessageSquareWarning className="h-5 w-5" aria-hidden="true" />
+              <span>
+                <span className="block font-semibold">{t("auth.complaint.title")}</span>
+                <span className="block text-xs font-normal text-muted-foreground">{t("auth.complaint.desc")}</span>
+              </span>
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function FullAuthPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [selectedRole, setSelectedRole] = useState<RoleType>(null);

@@ -32,6 +32,7 @@ import bcrypt from "bcrypt";
 import { z } from "zod";
 import { requireModeration, moderateContentEnhanced, calculatePunishment } from "./moderation";
 import { upload, getMediaType } from "./upload";
+import { registerComplaintRoutes, requireOpenSite, getSiteMode } from "./complaints";
 
 // Authentication middleware (allows both logged-in users and visitors)
 function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -62,7 +63,19 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
 }
 
 // Non-visitor middleware (prevent read-only visitors from making changes)
+async function visitorReadOnlyMessage() {
+  const open = (await getSiteMode().catch(() => "complaints")) === "open";
+  return open
+    ? "Visitors can only look around. Sign in as a student or teacher to take part."
+    : "Visitors can only look around. Accounts open once the principal approves the site.";
+}
+
 async function requireNonVisitor(req: Request, res: Response, next: NextFunction) {
+  // Guest visitors have a session but no user id
+  if (req.session.isVisitor && !req.session.userId) {
+    return res.status(403).json({ message: await visitorReadOnlyMessage() });
+  }
+
   if (!req.session.userId) {
     return res.status(401).json({ message: "Authentication required" });
   }
@@ -73,7 +86,7 @@ async function requireNonVisitor(req: Request, res: Response, next: NextFunction
   }
 
   if (user.role === "visitor") {
-    return res.status(403).json({ message: "Visitors cannot perform this action. Please login as a student or admin." });
+    return res.status(403).json({ message: await visitorReadOnlyMessage() });
   }
 
   // Enforce bans: suspended accounts are read-only until the ban expires
@@ -97,6 +110,17 @@ async function canAccessScope(req: Request, scopeId: string | null | undefined):
     return scope?.type === "public";
   }
   return storage.hasAccessToScope(req.session.userId, scopeId);
+}
+
+// Posts and events in a grade/class scope are only for people holding that scope's key
+async function canAccessPost(req: Request, postId: string): Promise<boolean> {
+  const post = await storage.getPost(postId);
+  return !!post && canAccessScope(req, post.scopeId);
+}
+
+async function canAccessEvent(req: Request, eventId: string): Promise<boolean> {
+  const event = await storage.getEvent(eventId);
+  return !!event && canAccessScope(req, event.scopeId);
 }
 
 async function isAdminSession(req: Request): Promise<boolean> {
@@ -155,6 +179,7 @@ function toPublicUser(user: User) {
     credibilityScore: user.credibilityScore,
     reputationScore: user.reputationScore,
     accountStatus: user.accountStatus,
+    isParliamentMember: user.isParliamentMember,
   };
 }
 
@@ -175,9 +200,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ==================== AUTHENTICATION ====================
   
   // Register
-  app.post("/api/auth/register", async (req, res) => {
+  app.post("/api/auth/register", requireOpenSite, async (req, res) => {
     try {
-      const userData = insertUserSchema.parse(req.body);
+      // Only the sign-up fields; everything else (teacher link, scores, flags) is set by the server
+      const userData = insertUserSchema
+        .pick({ username: true, studentId: true, email: true, password: true, phone: true })
+        .parse(req.body);
       console.log("[REGISTER] Registration attempt for:", userData.username, "with studentId:", userData.studentId);
       
       // Check if username already exists
@@ -238,7 +266,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
   
   // Login (username + password)
-  app.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", requireOpenSite, async (req, res) => {
     try {
       const { username, password, rememberMe } = req.body;
       
@@ -461,7 +489,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Teacher Registration
-  app.post("/api/auth/teacher/register", async (req, res) => {
+  app.post("/api/auth/teacher/register", requireOpenSite, async (req, res) => {
     try {
       const { username, teacherId, email, password, phone } = req.body;
       
@@ -547,7 +575,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Teacher Login
-  app.post("/api/auth/teacher/login", async (req, res) => {
+  app.post("/api/auth/teacher/login", requireOpenSite, async (req, res) => {
     try {
       const { username, password, rememberMe } = req.body;
       
@@ -864,6 +892,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
         credibilityScore: user.credibilityScore,
         reputationScore: user.reputationScore,
         accountStatus: user.accountStatus,
+        isParliamentMember: user.isParliamentMember,
         createdAt: user.createdAt,
         // Hexagon tendency charts
         empathy: user.empathy,
@@ -1277,7 +1306,8 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // Get user's digital keys (authenticated user only)
   app.get("/api/keys", requireAuth, async (req, res) => {
     try {
-      const keys = await storage.getUserDigitalKeys(req.session.userId!);
+      if (!req.session.userId) return res.json([]); // visitors hold no keys
+      const keys = await storage.getUserDigitalKeys(req.session.userId);
       res.json(keys);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch digital keys" });
@@ -1287,7 +1317,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // Check if authenticated user has access to scope
   app.get("/api/keys/check/:scopeId", requireAuth, async (req, res) => {
     try {
-      const hasAccess = await storage.hasAccessToScope(req.session.userId!, req.params.scopeId);
+      const hasAccess = await canAccessScope(req, req.params.scopeId); // also handles visitors
       res.json({ hasAccess });
     } catch (error) {
       res.status(500).json({ message: "Failed to check access" });
@@ -1426,6 +1456,33 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
     }
   });
 
+  // ==================== STUDENT PARLIAMENT ====================
+
+  // Give or remove the Student Parliament tag (any student, including admins who are students)
+  app.patch("/api/admin/users/:userId/parliament", requireAdmin, async (req, res) => {
+    try {
+      const parsed = z.object({ isParliamentMember: z.boolean() }).safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "isParliamentMember must be true or false" });
+      }
+      const target = await storage.getUser(req.params.userId);
+      if (!target) {
+        return res.status(404).json({ message: "User not found" });
+      }
+      if (target.role !== "student" && target.role !== "admin") {
+        return res.status(400).json({ message: "Only students can be Student Parliament members" });
+      }
+      const updated = await storage.setParliamentMember(target.id, parsed.data.isParliamentMember);
+      res.json(updated ? toPublicUser(updated) : null);
+    } catch (error) {
+      console.error("Failed to update parliament membership:", error);
+      res.status(500).json({ message: "Failed to update Student Parliament membership" });
+    }
+  });
+
+  // ==================== COMPLAINTS & SITE MODE ====================
+  registerComplaintRoutes(app, { requireAdmin, requireOwner });
+
   // ==================== CREDIBILITY & REPUTATION ENGINE ====================
   
   // Calculate authenticated user's reputation
@@ -1533,10 +1590,8 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
       
       const students = await storage.getStudentsByClass(gradeNum, className.toUpperCase());
       
-      // Return students without sensitive info
-      const studentsPublicInfo = students.map(({ password, phone, transportDetails, email, ...student }) => student);
-      
-      res.json(studentsPublicInfo);
+      // Only the public fields (never student IDs, email, phone or private details)
+      res.json(students.map(toPublicUser));
     } catch (error) {
       console.error("Failed to fetch students by class:", error);
       res.status(500).json({ message: "Failed to fetch students" });
@@ -1818,6 +1873,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
     try {
       const postId = req.params.id;
       const userId = req.session.userId!;
+      if (!(await canAccessPost(req, postId))) {
+        return res.status(404).json({ message: "Post not found" });
+      }
       
       // Check if user already liked this post
       const existingReaction = await storage.getUserPostReaction(postId, userId);
@@ -1840,7 +1898,8 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   app.get("/api/posts/:id/like-status", requireAuth, async (req, res) => {
     try {
       const postId = req.params.id;
-      const userId = req.session.userId!;
+      const userId = req.session.userId;
+      if (!userId) return res.json({ liked: false }); // visitors
       
       const reaction = await storage.getUserPostReaction(postId, userId);
       res.json({ liked: !!reaction });
@@ -1859,6 +1918,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
       // Validate rating
       if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
         return res.status(400).json({ message: "Rating must be an integer between 1 and 5" });
+      }
+      if (!(await canAccessPost(req, postId))) {
+        return res.status(404).json({ message: "Post not found" });
       }
       
       const result = await storage.ratePostAccuracy(postId, userId, rating);
@@ -2022,6 +2084,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // RSVP to event
   app.post("/api/events/:id/rsvp", requireAuth, requireNonVisitor, async (req, res) => {
     try {
+      if (!(await canAccessEvent(req, req.params.id))) {
+        return res.status(404).json({ message: "Event not found" });
+      }
       const rsvp = await storage.rsvpToEvent(req.params.id, req.session.userId!);
       res.json(rsvp);
     } catch (error) {
@@ -2032,6 +2097,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // Get event RSVPs
   app.get("/api/events/:id/rsvps", requireAuth, async (req, res) => {
     try {
+      if (!(await canAccessEvent(req, req.params.id))) {
+        return res.status(404).json({ message: "Event not found" });
+      }
       const rsvps = await storage.getEventRsvps(req.params.id);
       res.json(rsvps);
     } catch (error) {
@@ -2042,7 +2110,8 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // Get current user's RSVPs
   app.get("/api/rsvps", requireAuth, async (req, res) => {
     try {
-      const rsvps = await storage.getUserRsvps(req.session.userId!);
+      if (!req.session.userId) return res.json([]); // visitors have no RSVPs
+      const rsvps = await storage.getUserRsvps(req.session.userId);
       res.json(rsvps);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch user RSVPs" });
@@ -2051,6 +2120,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
 
   app.get("/api/events/:id/attendees", requireAuth, async (req, res) => {
     try {
+      if (!(await canAccessEvent(req, req.params.id))) {
+        return res.status(404).json({ message: "Event not found" });
+      }
       const attendees = await storage.getEventAttendees(req.params.id);
       res.json(attendees.map(toPublicUser));
     } catch (error) {
@@ -2106,7 +2178,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
         return res.status(403).json({ message: "You need the section key to edit schedules" });
       }
       
-      const schedule = await storage.updateSchedule(req.params.id, teacherName, subject);
+      const schedule = await storage.updateSchedule(req.params.id, scopeId, teacherName, subject);
       
       if (!schedule) {
         return res.status(404).json({ message: "Schedule not found" });
@@ -2516,6 +2588,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // ==================== POST COMMENTS ====================
   app.post("/api/posts/:postId/comments", requireAuth, requireNonVisitor, async (req, res) => {
     try {
+      if (!(await canAccessPost(req, req.params.postId))) {
+        return res.status(404).json({ message: "Post not found" });
+      }
       if (req.body.content?.trim()) {
         await requireModeration(req.body.content);
       }
@@ -2540,6 +2615,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
 
   app.get("/api/posts/:postId/comments", requireAuth, async (req, res) => {
     try {
+      if (!(await canAccessPost(req, req.params.postId))) {
+        return res.status(404).json({ message: "Post not found" });
+      }
       const comments = await storage.getPostComments(req.params.postId);
       res.json(comments);
     } catch (error) {
@@ -2550,6 +2628,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // ==================== EVENT COMMENTS ====================
   app.post("/api/events/:eventId/comments", requireAuth, requireNonVisitor, async (req, res) => {
     try {
+      if (!(await canAccessEvent(req, req.params.eventId))) {
+        return res.status(404).json({ message: "Event not found" });
+      }
       if (req.body.content?.trim()) {
         await requireModeration(req.body.content);
       }
@@ -2574,6 +2655,9 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
 
   app.get("/api/events/:eventId/comments", requireAuth, async (req, res) => {
     try {
+      if (!(await canAccessEvent(req, req.params.eventId))) {
+        return res.status(404).json({ message: "Event not found" });
+      }
       const comments = await storage.getEventComments(req.params.eventId);
       res.json(comments);
     } catch (error) {

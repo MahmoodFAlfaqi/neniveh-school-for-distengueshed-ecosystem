@@ -80,6 +80,10 @@ import {
   type InsertStudySource,
   type Report,
   type InsertReport,
+  type Complaint,
+  type ComplaintStatus,
+  type ComplaintCategory,
+  complaints,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, sql, inArray, getTableColumns } from "drizzle-orm";
@@ -167,7 +171,7 @@ export interface IStorage {
   // Schedules
   createSchedule(schedule: InsertSchedule): Promise<Schedule>;
   getSchedules(scopeId: string): Promise<Schedule[]>;
-  updateSchedule(id: string, teacherName: string, subject: string): Promise<Schedule | undefined>;
+  updateSchedule(id: string, scopeId: string, teacherName: string, subject: string): Promise<Schedule | undefined>;
   bulkUpdateSchedules(scopeId: string, updates: Array<{ dayOfWeek: number; periodNumber: number; subject: string | null; teacherName: string | null }>): Promise<void>;
   
   // Teachers
@@ -202,6 +206,8 @@ export interface IStorage {
   // Settings
   getSetting(key: string): Promise<Setting | undefined>;
   setSetting(key: string, value: string): Promise<Setting>;
+  /** Stores value only if the key is unset; returns whatever value is stored afterwards */
+  setSettingIfMissing(key: string, value: string): Promise<string>;
 
   // Password Recovery
   createPasswordResetToken(userId: string): Promise<string>;
@@ -256,6 +262,16 @@ export interface IStorage {
   
   // Teacher Profile (full edit for teachers)
   updateTeacherFullProfile(teacherProfileId: string, updates: { name?: string; photoUrl?: string; subjects?: string[]; sections?: string[]; description?: string; classroomRules?: string[]; academicAchievements?: string[] }): Promise<Teacher | undefined>;
+
+  // Student Parliament
+  setParliamentMember(userId: string, isMember: boolean): Promise<User | undefined>;
+
+  // Anonymous complaints
+  hasComplaintFromIp(ipHash: string): Promise<boolean>;
+  createComplaint(data: { category: ComplaintCategory; subject: string | null; message: string; grade: number | null; ipHash: string }): Promise<Complaint | undefined>;
+  getComplaints(): Promise<Omit<Complaint, "ipHash">[]>;
+  updateComplaint(id: string, updates: { status?: ComplaintStatus; adminNotes?: string | null }): Promise<Complaint | undefined>;
+  deleteComplaint(id: string): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1251,6 +1267,7 @@ export class DatabaseStorage implements IStorage {
         authorName: users.name,
         authorRole: users.role,
         authorAvatarUrl: users.avatarUrl,
+        authorIsParliamentMember: users.isParliamentMember,
         authorCredibilityScore: users.credibilityScore,
       })
       .from(posts)
@@ -1290,6 +1307,7 @@ export class DatabaseStorage implements IStorage {
         name: post.authorName || "Unknown User",
         role: post.authorRole || "student",
         avatarUrl: post.authorAvatarUrl,
+        isParliamentMember: post.authorIsParliamentMember ?? false,
       },
     }));
   }
@@ -1564,7 +1582,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(schedules.dayOfWeek, schedules.periodNumber);
   }
 
-  async updateSchedule(id: string, teacherName: string, subject: string): Promise<Schedule | undefined> {
+  async updateSchedule(id: string, scopeId: string, teacherName: string, subject: string): Promise<Schedule | undefined> {
     const [schedule] = await db
       .update(schedules)
       .set({ 
@@ -1572,7 +1590,8 @@ export class DatabaseStorage implements IStorage {
         subject,
         updatedAt: new Date(),
       })
-      .where(eq(schedules.id, id))
+      // The scope must match too, so a key for one class can't edit another class's timetable
+      .where(and(eq(schedules.id, id), eq(schedules.scopeId, scopeId)))
       .returning();
     return schedule || undefined;
   }
@@ -1894,6 +1913,12 @@ export class DatabaseStorage implements IStorage {
       .from(settings)
       .where(eq(settings.key, key));
     return setting || undefined;
+  }
+
+  async setSettingIfMissing(key: string, value: string): Promise<string> {
+    await db.insert(settings).values({ key, value }).onConflictDoNothing({ target: settings.key });
+    const stored = await this.getSetting(key);
+    return stored?.value ?? value;
   }
 
   async setSetting(key: string, value: string): Promise<Setting> {
@@ -2490,6 +2515,51 @@ export class DatabaseStorage implements IStorage {
       .where(eq(teachers.id, teacherProfileId))
       .returning();
     return updated || undefined;
+  }
+
+  // ==================== STUDENT PARLIAMENT ====================
+  async setParliamentMember(userId: string, isMember: boolean): Promise<User | undefined> {
+    const [updated] = await db
+      .update(users)
+      .set({ isParliamentMember: isMember, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return updated || undefined;
+  }
+
+  // ==================== COMPLAINTS ====================
+  async hasComplaintFromIp(ipHash: string): Promise<boolean> {
+    const [row] = await db.select({ id: complaints.id }).from(complaints).where(eq(complaints.ipHash, ipHash)).limit(1);
+    return !!row;
+  }
+
+  // Returns undefined when this sender already has a complaint (unique ip_hash)
+  async createComplaint(data: { category: ComplaintCategory; subject: string | null; message: string; grade: number | null; ipHash: string }): Promise<Complaint | undefined> {
+    const [created] = await db
+      .insert(complaints)
+      .values(data)
+      .onConflictDoNothing({ target: complaints.ipHash })
+      .returning();
+    return created || undefined;
+  }
+
+  async getComplaints(): Promise<Omit<Complaint, "ipHash">[]> {
+    const { ipHash, ...columns } = getTableColumns(complaints);
+    return db.select(columns).from(complaints).orderBy(desc(complaints.createdAt));
+  }
+
+  async updateComplaint(id: string, updates: { status?: ComplaintStatus; adminNotes?: string | null }): Promise<Complaint | undefined> {
+    const [updated] = await db
+      .update(complaints)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(complaints.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async deleteComplaint(id: string): Promise<boolean> {
+    const deleted = await db.delete(complaints).where(eq(complaints.id, id)).returning({ id: complaints.id });
+    return deleted.length > 0;
   }
 }
 

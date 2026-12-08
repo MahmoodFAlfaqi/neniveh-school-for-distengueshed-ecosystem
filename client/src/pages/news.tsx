@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { ParliamentBadge } from "@/components/ParliamentBadge";
 import { useQuery, useMutation, useInfiniteQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -33,6 +34,7 @@ type Post = {
   authorName: string;
   authorRole: string;
   authorAvatarUrl: string | null;
+  authorIsParliamentMember?: boolean;
   isLikedByCurrentUser: boolean;
   currentUserAccuracyRating?: number | null;
   isTeacherPost?: boolean;
@@ -274,7 +276,8 @@ export default function NewsPage() {
           </p>
         </div>
 
-        {/* Create Post Card - Collapsible */}
+        {/* Create Post Card - Collapsible (visitors are read-only) */}
+        {user?.role !== "visitor" && (
         <Collapsible open={isCreatePostOpen} onOpenChange={setIsCreatePostOpen}>
           <Card className="transition-all duration-300 ease-out" data-testid="card-create-post">
             <CollapsibleTrigger asChild>
@@ -340,6 +343,7 @@ export default function NewsPage() {
             </CollapsibleContent>
           </Card>
         </Collapsible>
+        )}
 
         {/* News Feed */}
         <div className="space-y-4 sm:space-y-6">
@@ -397,6 +401,7 @@ export default function NewsPage() {
                         <Badge variant="secondary" className="text-xs">
                           {post.authorRole}
                         </Badge>
+                        {post.authorIsParliamentMember && <ParliamentBadge />}
                         {post.author.averageRating !== null && post.author.averageRating > 0 && (
                           <>
                             <span>•</span>
@@ -579,6 +584,8 @@ export default function NewsPage() {
 
 function PostCommentSection({ postId }: { postId: string }) {
   const { toast } = useToast();
+  const { data: me } = useQuery<{ role: string }>({ queryKey: ["/api/auth/me"] });
+  const canComment = !!me && me.role !== "visitor";
   const [commentText, setCommentText] = useState("");
   const { data: comments = [], isLoading } = useQuery<any[]>({
     queryKey: [`/api/posts/${postId}/comments`],
@@ -611,7 +618,7 @@ function PostCommentSection({ postId }: { postId: string }) {
 
   return (
     <div className="space-y-3 border-t pt-3">
-      <div className="space-y-2">
+      {canComment && <div className="space-y-2">
         <div className="flex gap-2">
           <Input
             placeholder="Add a comment..."
@@ -624,7 +631,7 @@ function PostCommentSection({ postId }: { postId: string }) {
             <Send className="w-3.5 h-3.5" />
           </Button>
         </div>
-      </div>
+      </div>}
 
       <div className="space-y-2 max-h-[200px] overflow-y-auto scrollbar-thin">
         {isLoading ? (

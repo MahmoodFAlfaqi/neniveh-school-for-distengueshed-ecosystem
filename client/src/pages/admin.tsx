@@ -6,7 +6,10 @@ import { Label } from "@/components/ui/label";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Trash2, Plus, Copy, Check, ChevronUp, ChevronDown, Crown, ShieldCheck, ArrowRightLeft, KeyRound } from "lucide-react";
+import { Trash2, Plus, Copy, Check, ChevronUp, ChevronDown, Crown, ShieldCheck, ArrowRightLeft, KeyRound, Landmark, DoorOpen } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { ParliamentBadge } from "@/components/ParliamentBadge";
+import { useSiteMode, type SiteMode } from "@/hooks/use-site-mode";
 import { useLocation } from "wouter";
 import { ClassPicker, CLASS_LETTERS, GRADES } from "@/components/ClassPicker";
 import { useUser } from "@/hooks/use-user";
@@ -52,6 +55,7 @@ type Student = {
   reputationScore: number;
   createdAt: string;
   assignedDate: string | null;
+  isParliamentMember?: boolean;
 };
 
 type SortField = "name" | "grade" | "class" | "date";
@@ -76,7 +80,108 @@ type AdminAccount = {
   className: string | null;
   isSpecialAdmin: boolean;
   isOwner: boolean;
+  isParliamentMember?: boolean;
 };
+
+// Gives or removes the Student Parliament tag
+function ParliamentToggle({ userId, userName, isMember }: { userId: string; userName: string; isMember: boolean }) {
+  const { toast } = useToast();
+  const mutation = useMutation({
+    mutationFn: async (value: boolean) => apiRequest("PATCH", `/api/admin/users/${userId}/parliament`, { isParliamentMember: value }),
+    onSuccess: (_res, value) => {
+      toast({ title: value ? `${userName} joined the Student Parliament` : `${userName} left the Student Parliament` });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/students"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/admins"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/users/${userId}`] });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Couldn't change Student Parliament membership", description: error.message, variant: "destructive" });
+    },
+  });
+  const id = `parliament-${userId}`;
+  return (
+    <label htmlFor={id} className="flex h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm">
+      <Landmark className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+      <span>Parliament</span>
+      <Switch
+        id={id}
+        checked={isMember}
+        disabled={mutation.isPending}
+        onCheckedChange={(value) => mutation.mutate(value)}
+        aria-label={`Student Parliament member: ${userName}`}
+        data-testid={`switch-parliament-${userId}`}
+      />
+    </label>
+  );
+}
+
+// Owner only: keep the site in "complaints only" mode or open accounts
+function SiteModeCard() {
+  const { toast } = useToast();
+  const { mode } = useSiteMode();
+  const [pending, setPending] = useState<SiteMode | null>(null);
+  const mutation = useMutation({
+    mutationFn: async (next: SiteMode) => apiRequest("PUT", "/api/admin/site-mode", { mode: next }),
+    onSuccess: (_res, next) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/site"] });
+      toast({ title: next === "open" ? "Accounts are open" : "Back to complaints only" });
+      setPending(null);
+    },
+    onError: (error: Error) => {
+      toast({ title: "Couldn't change site mode", description: error.message, variant: "destructive" });
+      setPending(null);
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <DoorOpen className="w-5 h-5" aria-hidden="true" />
+          Site Access
+        </CardTitle>
+        <CardDescription>
+          While waiting for the principal's approval, the sign-in page only offers visitor access and the anonymous
+          complaint form, and student and teacher sign-in/sign-up are turned off. Staff sign in at <code>/auth?staff</code>.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-semibold">{mode === "open" ? "Open: everyone can sign in" : "Waiting for principal's approval"}</p>
+          <p className="text-sm text-muted-foreground">
+            {mode === "open" ? "Students and teachers can sign in and sign up." : "Visitors and complaints only."}
+          </p>
+        </div>
+        <AlertDialog open={!!pending} onOpenChange={(open) => !open && setPending(null)}>
+          <Button
+            variant={mode === "open" ? "outline" : "default"}
+            onClick={() => setPending(mode === "open" ? "complaints" : "open")}
+            data-testid="button-toggle-site-mode"
+          >
+            {mode === "open" ? "Close accounts again" : "Open accounts"}
+          </Button>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{pending === "open" ? "Open accounts to everyone?" : "Go back to complaints only?"}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {pending === "open"
+                  ? "Students and teachers will be able to sign in and sign up. Only do this after the principal has approved the site."
+                  : "Student and teacher sign-in and sign-up will be turned off. People who are already signed in stay signed in."}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => pending && mutation.mutate(pending)} disabled={mutation.isPending}>
+                {pending === "open" ? "Open accounts" : "Close accounts"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </CardContent>
+    </Card>
+  );
+}
 
 function ScopeManagement() {
   const { toast } = useToast();
@@ -492,6 +597,7 @@ function AdminAccountsCard() {
                     </span>
                     <code className="text-sm font-mono text-muted-foreground truncate">@{admin.username}</code>
                   </div>
+                  {admin.isParliamentMember && <ParliamentBadge />}
                   {admin.isOwner && (
                     <Badge className="gap-1" data-testid={`badge-owner-${admin.id}`}>
                       <Crown className="w-3 h-3" aria-hidden="true" /> Owner
@@ -503,6 +609,7 @@ function AdminAccountsCard() {
                 </div>
                 {(isOwner || admin.id === user?.id) && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <ParliamentToggle userId={admin.id} userName={admin.name} isMember={!!admin.isParliamentMember} />
                     <ClassPicker
                       userId={admin.id}
                       userName={admin.name}
@@ -1186,7 +1293,8 @@ export default function AdminPage() {
           <CardHeader>
             <CardTitle>Student Accounts</CardTitle>
             <CardDescription>
-              All registered student accounts. Move a student to another class, or delete an account and all of its data.
+              All registered student accounts. Move a student to another class, give or remove the Student Parliament
+              tag, or delete an account and all of its data.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-3 pt-0">
@@ -1267,6 +1375,7 @@ export default function AdminPage() {
                             @{student.username}
                           </code>
                         </div>
+                        {student.isParliamentMember && <ParliamentBadge />}
                         {student.grade && student.className && (
                           <Badge variant="outline">
                             Grade {student.grade}-{student.className}
@@ -1280,6 +1389,7 @@ export default function AdminPage() {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        <ParliamentToggle userId={student.id} userName={student.name} isMember={!!student.isParliamentMember} />
                         <ClassPicker
                           userId={student.id}
                           userName={student.name}
@@ -1320,6 +1430,8 @@ export default function AdminPage() {
         </Card>
 
         <AdminAccountsCard />
+
+        {isOwner && <SiteModeCard />}
 
         {isOwner && <AdminCodeCard />}
 

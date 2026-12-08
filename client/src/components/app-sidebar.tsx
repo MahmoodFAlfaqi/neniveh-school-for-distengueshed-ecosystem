@@ -1,4 +1,5 @@
-import { Home, Calendar, Users, Settings, BookOpen, User, LogOut, Shield, GraduationCap, Newspaper, Heart, FileText, Flag } from "lucide-react";
+import { Home, Calendar, Users, Settings, BookOpen, User, LogOut, Shield, GraduationCap, Newspaper, Heart, FileText, Flag, MessageSquareWarning, Inbox } from "lucide-react";
+import { ParliamentBadge } from "@/components/ParliamentBadge";
 import { Link, useLocation } from "wouter";
 import {
   Sidebar,
@@ -28,6 +29,7 @@ type User = {
   accountStatus: string;
   avatarUrl?: string;
   bio?: string;
+  isParliamentMember?: boolean;
 };
 
 const mainNavItems = [
@@ -88,6 +90,12 @@ const adminNavItems = [
     url: "/admin/reports",
     icon: Flag,
   },
+  {
+    title: "Complaints",
+    labelKey: "nav.complaints" as TranslationKey,
+    url: "/admin/complaints",
+    icon: Inbox,
+  },
 ];
 
 const bottomNavItems = [
@@ -108,6 +116,12 @@ const bottomNavItems = [
     labelKey: "nav.support" as TranslationKey,
     url: "/support",
     icon: Heart,
+  },
+  {
+    title: "Complaint",
+    labelKey: "nav.complaint" as TranslationKey,
+    url: "/complaint",
+    icon: MessageSquareWarning,
   },
 ];
 
@@ -194,12 +208,14 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        {user?.role === "admin" && (
+        {(user?.role === "admin" || user?.isParliamentMember) && (
           <SidebarGroup>
             <SidebarGroupLabel className="text-xs font-bold uppercase tracking-wider px-2">{t("nav.section.administration")}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu className="space-y-1">
-                {adminNavItems.map((item) => (
+                {adminNavItems
+                  .filter((item) => user?.role === "admin" || item.url === "/admin/complaints")
+                  .map((item) => (
                   <SidebarMenuItem key={item.title}>
                     <SidebarMenuButton
                       asChild
@@ -267,7 +283,7 @@ export function AppSidebar() {
                   </AvatarFallback>
                 </Avatar>
                 {user.role === "admin" && (
-                  <div className="absolute -top-1 -end-1 w-4h-4 bg-gradient-to-br from-amber-400 to-orange-500 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
+                  <div className="absolute -top-1 -end-1 w-4 h-4 bg-gradient-to-br from-amber-400 to-orange-500 rounded-full flex items-center justify-center text-[10px] font-bold text-white">
                     ★
                   </div>
                 )}
@@ -280,9 +296,12 @@ export function AppSidebar() {
                   <Badge variant="outline" className="text-[0.65rem]">
                     {t(`role.${user.role}` as TranslationKey)}
                   </Badge>
-                  <span className="text-xs text-muted-foreground font-medium">
-                    {(user.credibilityScore ?? 0).toFixed(0)}⭐
-                  </span>
+                  {user.isParliamentMember && <ParliamentBadge compact />}
+                  {user.role !== "visitor" && (
+                    <span className="text-xs text-muted-foreground font-medium">
+                      {(user.credibilityScore ?? 0).toFixed(0)}⭐
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

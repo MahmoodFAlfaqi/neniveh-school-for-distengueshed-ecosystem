@@ -5,15 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f3fb" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#16141f" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="School Community: send an anonymous complaint or look around as a visitor." />
     <title>School Community</title>
     <link rel="icon" type="image/png" href="/favicon.png" />
     <!-- Apply the saved theme and language before first paint to avoid a flash -->
     <script>
       try {
         var t = localStorage.getItem("theme");
+        var root = document.documentElement;
         if (t === "dark" || ((!t || t === "system") && matchMedia("(prefers-color-scheme: dark)").matches)) {
-          document.documentElement.classList.add("dark");
+          root.classList.add("dark");
         }
+        var p = localStorage.getItem("palette");
+        if (p && /^[a-z]+$/.test(p)) root.setAttribute("data-palette", p);
+        if (localStorage.getItem("highContrast") === "true") root.setAttribute("data-contrast", "high");
+        if (localStorage.getItem("amoled") === "true") root.setAttribute("data-amoled", "true");
         if (localStorage.getItem("language") === "ar") {
           document.documentElement.lang = "ar";
           document.documentElement.dir = "rtl";

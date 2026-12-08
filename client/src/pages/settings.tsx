@@ -4,8 +4,10 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useTheme } from "@/contexts/theme";
-import { Moon, Sun, Key, Globe, FileText, Monitor, Lock } from "lucide-react";
+import { useTheme, PALETTES, PALETTE_SWATCHES } from "@/contexts/theme";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { Moon, Sun, Key, Globe, FileText, Monitor, Lock, Check, Contrast, Smartphone } from "lucide-react";
 import { Link } from "wouter";
 import { useUser } from "@/hooks/use-user";
 import { useMutation } from "@tanstack/react-query";
@@ -108,7 +110,7 @@ function ChangePasswordCard() {
 }
 
 export default function SettingsPage() {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, resolvedMode, palette, setPalette, highContrast, setHighContrast, amoled, setAmoled } = useTheme();
   const { user } = useUser();
   const { toast } = useToast();
   const { t, language, setLanguage } = useI18n();
@@ -234,6 +236,64 @@ export default function SettingsPage() {
               </SelectContent>
             </Select>
           </div>
+
+          {/* Color palette */}
+          <fieldset className="space-y-3 p-3 rounded-lg border border-border">
+            <legend className="px-1 font-semibold text-sm">{t("settings.palette.title")}</legend>
+            <p className="text-xs text-muted-foreground -mt-1">{t("settings.palette.desc")}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2" role="radiogroup" aria-label={t("settings.palette.title")}>
+              {PALETTES.map((p) => {
+                const swatch = PALETTE_SWATCHES[p];
+                const selected = palette === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setPalette(p)}
+                    className={cn(
+                      "relative flex items-center gap-2 rounded-lg border p-2.5 text-start text-sm hover-elevate active-elevate-2",
+                      selected ? "border-primary ring-2 ring-primary/40" : "border-border",
+                    )}
+                    data-testid={`palette-${p}`}
+                  >
+                    <span className="flex -space-x-1.5 rtl:space-x-reverse shrink-0" aria-hidden="true">
+                      {swatch.colors.map((c) => (
+                        <span key={c} className="h-5 w-5 rounded-full border-2 border-card" style={{ backgroundColor: c }} />
+                      ))}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{swatch.name[language]}</span>
+                    {selected && <Check className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border">
+            <div className="flex items-start gap-3">
+              <Contrast className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                <Label htmlFor="switch-contrast" className="font-semibold text-sm">{t("settings.contrast.title")}</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("settings.contrast.desc")}</p>
+              </div>
+            </div>
+            <Switch id="switch-contrast" checked={highContrast} onCheckedChange={setHighContrast} data-testid="switch-contrast" />
+          </div>
+
+          {resolvedMode === "dark" && (
+            <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border">
+              <div className="flex items-start gap-3">
+                <Smartphone className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <Label htmlFor="switch-amoled" className="font-semibold text-sm">{t("settings.amoled.title")}</Label>
+                  <p className="text-xs text-muted-foreground mt-0.5">{t("settings.amoled.desc")}</p>
+                </div>
+              </div>
+              <Switch id="switch-amoled" checked={amoled} onCheckedChange={setAmoled} data-testid="switch-amoled" />
+            </div>
+          )}
         </CardContent>
       </Card>
 
