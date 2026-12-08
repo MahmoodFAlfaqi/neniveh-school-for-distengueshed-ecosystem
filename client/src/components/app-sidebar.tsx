@@ -1,4 +1,4 @@
-import { Home, Calendar, Users, Settings, BookOpen, User, LogOut, Shield, GraduationCap, Newspaper, Heart, FileText, Flag, MessageSquareWarning, Inbox } from "lucide-react";
+import { Home, Calendar, Users, Settings, BookOpen, User, LogOut, Shield, GraduationCap, Newspaper, Heart, FileText, Flag, MessageSquareWarning, Inbox, ClipboardList } from "lucide-react";
 import { ParliamentBadge } from "@/components/ParliamentBadge";
 import { Link, useLocation } from "wouter";
 import {
@@ -56,6 +56,12 @@ const mainNavItems = [
     labelKey: "nav.events" as TranslationKey,
     url: "/events",
     icon: Calendar,
+  },
+  {
+    title: "Forms & polls",
+    labelKey: "nav.forms" as TranslationKey,
+    url: "/forms",
+    icon: ClipboardList,
   },
   {
     title: "Teachers",

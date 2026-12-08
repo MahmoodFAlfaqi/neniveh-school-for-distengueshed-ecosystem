@@ -162,6 +162,7 @@ export const adminStudentIds = pgTable("admin_student_ids", {
   studentId: text("student_id").notNull().unique(), // The auto-generated random ID
   grade: integer("grade").notNull(), // 1-6 for grades
   className: text("class_name").notNull(), // "A"-"E"
+  isParliamentMember: boolean("is_parliament_member").notNull().default(false), // Student becomes a Parliament member on sign-up
   isAssigned: boolean("is_assigned").notNull().default(false), // Whether this ID has been used
   assignedToUserId: varchar("assigned_to_user_id").references(() => users.id), // Which user claimed this ID
   createdByAdminId: varchar("created_by_admin_id").notNull().references(() => users.id),
@@ -298,6 +299,76 @@ export const complaints = pgTable("complaints", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+// ==================== FORMS & POLLS ====================
+export const formKindEnum = pgEnum("form_kind", ["form", "poll"]);
+export const formAudienceEnum = pgEnum("form_audience", ["members", "public"]);
+export const formQuestionTypeEnum = pgEnum("form_question_type", ["short_text", "paragraph", "single_choice", "multi_choice", "scale", "grid", "page"]);
+
+// Forms and polls made by admins, teachers and Parliament members
+export const forms = pgTable("forms", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: text("title").notNull(),
+  description: text("description"),
+  kind: formKindEnum("kind").notNull().default("form"),
+  // members: signed-in accounts, one answer each. public: visitors too (bot-checked, one answer per connection)
+  audience: formAudienceEnum("audience").notNull().default("members"),
+  isMandatory: boolean("is_mandatory").notNull().default(false), // reminds everyone who hasn't answered yet
+  creatorId: varchar("creator_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  isAnonymous: boolean("is_anonymous").notNull().default(false), // hides who answered from everyone
+  showResults: boolean("show_results").notNull().default(true), // false: only the creator and admins see results
+  isOpen: boolean("is_open").notNull().default(true),
+  allowEdits: boolean("allow_edits").notNull().default(false), // members can change their answer while the form is open
+  confirmationMessage: text("confirmation_message"), // shown after answering
+  closesAt: timestamp("closes_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Questions in order. A "page" question starts a new page (its prompt is the page title) and is not answered.
+export const formQuestions = pgTable("form_questions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  formId: varchar("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  type: formQuestionTypeEnum("type").notNull(),
+  prompt: text("prompt").notNull(),
+  helpText: text("help_text"),
+  required: boolean("required").notNull().default(false),
+  options: text("options").array(), // choices, or grid rows
+  columns: text("columns").array(), // grid columns
+  allowOther: boolean("allow_other").notNull().default(false),
+  scaleMin: integer("scale_min"),
+  scaleMax: integer("scale_max"),
+  scaleLowLabel: text("scale_low_label"),
+  scaleHighLabel: text("scale_high_label"),
+});
+
+// One row per answer: a member (userId) or, on public forms, a visitor (keyed hash of their IP, never the IP)
+export const formResponses = pgTable("form_responses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  formId: varchar("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }),
+  ipHash: text("ip_hash"),
+  submittedAt: timestamp("submitted_at").notNull().defaultNow(),
+}, (table) => ({
+  uniqueFormUser: unique().on(table.formId, table.userId),
+  uniqueFormIp: unique().on(table.formId, table.ipHash),
+}));
+
+// Answers: text, a choice, a list of choices, a number (scale) or a { row: column } object (grid)
+export const formAnswers = pgTable("form_answers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  responseId: varchar("response_id").notNull().references(() => formResponses.id, { onDelete: "cascade" }),
+  questionId: varchar("question_id").notNull().references(() => formQuestions.id, { onDelete: "cascade" }),
+  value: json("value").notNull(),
+}, (table) => ({
+  uniqueResponseQuestion: unique().on(table.responseId, table.questionId),
+}));
+
+export type Form = typeof forms.$inferSelect;
+export type InsertForm = typeof forms.$inferInsert;
+export type FormQuestion = typeof formQuestions.$inferSelect;
+export type InsertFormQuestion = typeof formQuestions.$inferInsert;
 
 // Password Reset Tokens for password recovery
 export const passwordResetTokens = pgTable("password_reset_tokens", {

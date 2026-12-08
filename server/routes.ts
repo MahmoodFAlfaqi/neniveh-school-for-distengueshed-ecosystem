@@ -32,7 +32,8 @@ import bcrypt from "bcrypt";
 import { z } from "zod";
 import { requireModeration, moderateContentEnhanced, calculatePunishment } from "./moderation";
 import { upload, getMediaType } from "./upload";
-import { registerComplaintRoutes, requireOpenSite, getSiteMode } from "./complaints";
+import { registerComplaintRoutes, allowWhileWaiting, getSiteMode } from "./complaints";
+import { registerFormRoutes } from "./forms";
 
 // Authentication middleware (allows both logged-in users and visitors)
 function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -200,7 +201,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ==================== AUTHENTICATION ====================
   
   // Register
-  app.post("/api/auth/register", requireOpenSite, async (req, res) => {
+  // While waiting for the principal: only student IDs an admin marked as Parliament can sign up
+  const parliamentStudentId = allowWhileWaiting(async (req) => {
+    const id = typeof req.body?.studentId === "string" ? req.body.studentId.trim() : "";
+    return !!id && !!(await storage.getStudentIdRecord(id))?.isParliamentMember;
+  });
+  // ...and only Parliament members can sign in through the student sign-in
+  const parliamentUsername = allowWhileWaiting(async (req) => {
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    return !!username && !!(await storage.getUserByUsername(username))?.isParliamentMember;
+  });
+
+  app.post("/api/auth/register", parliamentStudentId, async (req, res) => {
     try {
       // Only the sign-up fields; everything else (teacher link, scores, flags) is set by the server
       const userData = insertUserSchema
@@ -266,7 +278,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
   
   // Login (username + password)
-  app.post("/api/auth/login", requireOpenSite, async (req, res) => {
+  app.post("/api/auth/login", parliamentUsername, async (req, res) => {
     try {
       const { username, password, rememberMe } = req.body;
       
@@ -489,7 +501,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Teacher Registration
-  app.post("/api/auth/teacher/register", requireOpenSite, async (req, res) => {
+  app.post("/api/auth/teacher/register", async (req, res) => {
     try {
       const { username, teacherId, email, password, phone } = req.body;
       
@@ -575,7 +587,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Teacher Login
-  app.post("/api/auth/teacher/login", requireOpenSite, async (req, res) => {
+  app.post("/api/auth/teacher/login", async (req, res) => {
     try {
       const { username, password, rememberMe } = req.body;
       
@@ -1120,7 +1132,8 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
         validatedData.username,
         validatedData.grade,
         validatedData.className,
-        req.session.userId!
+        req.session.userId!,
+        req.body.isParliamentMember === true,
       );
       
       res.json({ 
@@ -1482,6 +1495,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
 
   // ==================== COMPLAINTS & SITE MODE ====================
   registerComplaintRoutes(app, { requireAdmin, requireOwner });
+  registerFormRoutes(app, { requireAuth, requireNonVisitor });
 
   // ==================== CREDIBILITY & REPUTATION ENGINE ====================
   

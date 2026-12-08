@@ -84,10 +84,25 @@ import {
   type ComplaintStatus,
   type ComplaintCategory,
   complaints,
+  type Form,
+  type InsertForm,
+  type FormQuestion,
+  type InsertFormQuestion,
+  forms,
+  formQuestions,
+  formResponses,
+  formAnswers,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, sql, inArray, getTableColumns } from "drizzle-orm";
 import bcrypt from "bcrypt";
+import { randomInt } from "crypto";
+
+// Form answers are stored as {"v": answer}. A bare JSON string such as "2", "true" or "null"
+// would come back from the json column as a number/boolean/null (the driver parses it twice).
+const wrapAnswer = (value: unknown) => ({ v: value });
+const unwrapAnswer = (stored: unknown) =>
+  stored !== null && typeof stored === "object" && "v" in (stored as object) ? (stored as { v: unknown }).v : stored;
 
 const CREDIBILITY_THRESHOLD_FOR_THREAT = 25.0; // Below this, account becomes "threatened"
 
@@ -110,7 +125,7 @@ export interface IStorage {
   deleteTeacherAccount(teacherId: string): Promise<boolean>;
   
   // Student ID Management (Admin only)
-  createStudentId(username: string, grade: number, className: string, adminId: string): Promise<AdminStudentId>;
+  createStudentId(username: string, grade: number, className: string, adminId: string, isParliamentMember?: boolean): Promise<AdminStudentId>;
   getStudentIdRecord(studentId: string): Promise<AdminStudentId | undefined>;
   getStudentIdByUsername(username: string): Promise<AdminStudentId | undefined>;
   getAllStudentIds(): Promise<AdminStudentId[]>;
@@ -272,6 +287,24 @@ export interface IStorage {
   getComplaints(): Promise<Omit<Complaint, "ipHash">[]>;
   updateComplaint(id: string, updates: { status?: ComplaintStatus; adminNotes?: string | null }): Promise<Complaint | undefined>;
   deleteComplaint(id: string): Promise<boolean>;
+
+  // Forms & polls
+  createForm(data: InsertForm, questions: Omit<InsertFormQuestion, "formId" | "position">[]): Promise<Form>;
+  listForms(): Promise<Array<Form & { creatorName: string | null; responseCount: number }>>;
+  getForm(id: string): Promise<Form | undefined>;
+  getFormQuestions(formId: string): Promise<FormQuestion[]>;
+  hasFormResponse(formId: string, userId: string): Promise<boolean>;
+  hasFormResponseFromIp(formId: string, ipHash: string): Promise<boolean>;
+  getFormIdsAnsweredBy(userId: string): Promise<string[]>;
+  getFormIdsAnsweredByIpHashes(ipHashes: string[]): Promise<string[]>;
+  submitFormResponse(formId: string, who: { userId: string } | { ipHash: string }, answers: Array<{ questionId: string; value: unknown }>): Promise<boolean>;
+  replaceFormResponse(formId: string, userId: string, answers: Array<{ questionId: string; value: unknown }>): Promise<boolean>;
+  getMyFormAnswers(formId: string, userId: string): Promise<Array<{ questionId: string; value: unknown }>>;
+  getFormAnswerRows(formId: string): Promise<Array<{ responseId: string; questionId: string; value: unknown }>>;
+  getFormResponseList(formId: string): Promise<Array<{ id: string; userId: string | null; name: string | null; submittedAt: Date }>>;
+  getFormRespondents(formId: string): Promise<Array<{ userId: string | null; name: string | null; submittedAt: Date }>>;
+  updateForm(id: string, updates: { isOpen?: boolean; showResults?: boolean; isMandatory?: boolean; allowEdits?: boolean; closesAt?: Date | null }): Promise<Form | undefined>;
+  deleteForm(id: string): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -468,6 +501,7 @@ export class DatabaseStorage implements IStorage {
           role: "student",
           grade: studentIdRecord.grade,
           className: studentIdRecord.className,
+          isParliamentMember: studentIdRecord.isParliamentMember,
         })
         .returning();
       
@@ -687,25 +721,25 @@ export class DatabaseStorage implements IStorage {
    * Create a new student ID that can be assigned during registration
    * Auto-generates a random 8-character alphanumeric ID
    */
-  async createStudentId(username: string, grade: number, className: string, adminId: string): Promise<AdminStudentId> {
+  async createStudentId(username: string, grade: number, className: string, adminId: string, isParliamentMember = false): Promise<AdminStudentId> {
     // Check if username already exists (case-insensitive check)
     const existingUsername = await this.getStudentIdByUsername(username);
     if (existingUsername) {
       throw new Error("A student ID has already been created for this username");
     }
     
-    // Generate a random 8-character alphanumeric ID
+    // Random 8-character ID. It works like a sign-up password, so use a secure generator (not Math.random)
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let studentId = '';
     for (let i = 0; i < 8; i++) {
-      studentId += chars.charAt(Math.floor(Math.random() * chars.length));
+      studentId += chars.charAt(randomInt(chars.length));
     }
     
     // Check if ID already exists (very unlikely but possible)
     const existing = await this.getStudentIdRecord(studentId);
     if (existing) {
       // Recursively try again with a new random ID
-      return this.createStudentId(username, grade, className, adminId);
+      return this.createStudentId(username, grade, className, adminId, isParliamentMember);
     }
     
     const [record] = await db
@@ -715,6 +749,7 @@ export class DatabaseStorage implements IStorage {
         studentId,
         grade,
         className,
+        isParliamentMember,
         createdByAdminId: adminId,
       })
       .returning();
@@ -2559,6 +2594,160 @@ export class DatabaseStorage implements IStorage {
 
   async deleteComplaint(id: string): Promise<boolean> {
     const deleted = await db.delete(complaints).where(eq(complaints.id, id)).returning({ id: complaints.id });
+    return deleted.length > 0;
+  }
+
+  // ==================== FORMS & POLLS ====================
+  async createForm(data: InsertForm, questions: Omit<InsertFormQuestion, "formId" | "position">[]): Promise<Form> {
+    return await db.transaction(async (tx) => {
+      const [form] = await tx.insert(forms).values(data).returning();
+      if (questions.length > 0) {
+        await tx.insert(formQuestions).values(questions.map((q, position) => ({ ...q, formId: form.id, position })));
+      }
+      return form;
+    });
+  }
+
+  async listForms(): Promise<Array<Form & { creatorName: string | null; responseCount: number }>> {
+    const rows = await db
+      .select({ form: forms, creatorName: users.name })
+      .from(forms)
+      .leftJoin(users, eq(forms.creatorId, users.id))
+      .orderBy(desc(forms.createdAt));
+    const counts = await db
+      .select({ formId: formResponses.formId, count: sql<number>`count(*)::int` })
+      .from(formResponses)
+      .groupBy(formResponses.formId);
+    const byForm = new Map(counts.map((c) => [c.formId, c.count]));
+    return rows.map((r) => ({ ...r.form, creatorName: r.creatorName ?? null, responseCount: byForm.get(r.form.id) ?? 0 }));
+  }
+
+  async getForm(id: string): Promise<Form | undefined> {
+    const [form] = await db.select().from(forms).where(eq(forms.id, id));
+    return form || undefined;
+  }
+
+  async getFormQuestions(formId: string): Promise<FormQuestion[]> {
+    return await db.select().from(formQuestions).where(eq(formQuestions.formId, formId)).orderBy(formQuestions.position);
+  }
+
+  async hasFormResponse(formId: string, userId: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: formResponses.id })
+      .from(formResponses)
+      .where(and(eq(formResponses.formId, formId), eq(formResponses.userId, userId)))
+      .limit(1);
+    return !!row;
+  }
+
+  async hasFormResponseFromIp(formId: string, ipHash: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: formResponses.id })
+      .from(formResponses)
+      .where(and(eq(formResponses.formId, formId), eq(formResponses.ipHash, ipHash)))
+      .limit(1);
+    return !!row;
+  }
+
+  async getFormIdsAnsweredByIpHashes(ipHashes: string[]): Promise<string[]> {
+    if (ipHashes.length === 0) return [];
+    const rows = await db.select({ formId: formResponses.formId }).from(formResponses).where(inArray(formResponses.ipHash, ipHashes));
+    return rows.map((r) => r.formId);
+  }
+
+  async getFormIdsAnsweredBy(userId: string): Promise<string[]> {
+    const rows = await db.select({ formId: formResponses.formId }).from(formResponses).where(eq(formResponses.userId, userId));
+    return rows.map((r) => r.formId);
+  }
+
+  // Returns false if this member (or, for visitors, this connection) already answered
+  async submitFormResponse(formId: string, who: { userId: string } | { ipHash: string }, answers: Array<{ questionId: string; value: unknown }>): Promise<boolean> {
+    return await db.transaction(async (tx) => {
+      const [response] = await tx
+        .insert(formResponses)
+        .values({
+          formId,
+          userId: "userId" in who ? who.userId : null,
+          ipHash: "ipHash" in who ? who.ipHash : null,
+        })
+        .onConflictDoNothing() // either unique constraint (form+member, form+IP hash)
+        .returning({ id: formResponses.id });
+      if (!response) return false;
+      if (answers.length > 0) {
+        await tx.insert(formAnswers).values(
+          answers.map((a) => ({ responseId: response.id, questionId: a.questionId, value: wrapAnswer(a.value) })),
+        );
+      }
+      return true;
+    });
+  }
+
+  // A member changes their earlier answer (forms that allow edits). False if they never answered.
+  async replaceFormResponse(formId: string, userId: string, answers: Array<{ questionId: string; value: unknown }>): Promise<boolean> {
+    return await db.transaction(async (tx) => {
+      const [response] = await tx
+        .update(formResponses)
+        .set({ submittedAt: new Date() })
+        .where(and(eq(formResponses.formId, formId), eq(formResponses.userId, userId)))
+        .returning({ id: formResponses.id });
+      if (!response) return false;
+      await tx.delete(formAnswers).where(eq(formAnswers.responseId, response.id));
+      if (answers.length > 0) {
+        await tx.insert(formAnswers).values(
+          answers.map((a) => ({ responseId: response.id, questionId: a.questionId, value: wrapAnswer(a.value) })),
+        );
+      }
+      return true;
+    });
+  }
+
+  async getMyFormAnswers(formId: string, userId: string): Promise<Array<{ questionId: string; value: unknown }>> {
+    const rows = await db
+      .select({ questionId: formAnswers.questionId, value: formAnswers.value })
+      .from(formAnswers)
+      .innerJoin(formResponses, eq(formAnswers.responseId, formResponses.id))
+      .where(and(eq(formResponses.formId, formId), eq(formResponses.userId, userId)));
+    return rows.map((r) => ({ ...r, value: unwrapAnswer(r.value) }));
+  }
+
+  async getFormResponseList(formId: string): Promise<Array<{ id: string; userId: string | null; name: string | null; submittedAt: Date }>> {
+    return await db
+      .select({ id: formResponses.id, userId: formResponses.userId, name: users.name, submittedAt: formResponses.submittedAt })
+      .from(formResponses)
+      .leftJoin(users, eq(formResponses.userId, users.id))
+      .where(eq(formResponses.formId, formId))
+      .orderBy(formResponses.submittedAt);
+  }
+
+  async getFormAnswerRows(formId: string): Promise<Array<{ responseId: string; questionId: string; value: unknown }>> {
+    const rows = await db
+      .select({ responseId: formAnswers.responseId, questionId: formAnswers.questionId, value: formAnswers.value })
+      .from(formAnswers)
+      .innerJoin(formResponses, eq(formAnswers.responseId, formResponses.id))
+      .where(eq(formResponses.formId, formId));
+    return rows.map((r) => ({ ...r, value: unwrapAnswer(r.value) }));
+  }
+
+  async getFormRespondents(formId: string): Promise<Array<{ userId: string | null; name: string | null; submittedAt: Date }>> {
+    return await db
+      .select({ userId: formResponses.userId, name: users.name, submittedAt: formResponses.submittedAt })
+      .from(formResponses)
+      .leftJoin(users, eq(formResponses.userId, users.id))
+      .where(eq(formResponses.formId, formId))
+      .orderBy(desc(formResponses.submittedAt));
+  }
+
+  async updateForm(id: string, updates: { isOpen?: boolean; showResults?: boolean; isMandatory?: boolean; allowEdits?: boolean; closesAt?: Date | null }): Promise<Form | undefined> {
+    const [updated] = await db
+      .update(forms)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(forms.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async deleteForm(id: string): Promise<boolean> {
+    const deleted = await db.delete(forms).where(eq(forms.id, id)).returning({ id: forms.id });
     return deleted.length > 0;
   }
 }

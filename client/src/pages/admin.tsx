@@ -40,6 +40,7 @@ type StudentId = {
   className: string;
   createdByAdminId: string;
   isAssigned: boolean;
+  isParliamentMember?: boolean;
   assignedToUserId: string | null;
   createdAt: string;
   assignedAt: string | null;
@@ -853,6 +854,7 @@ export default function AdminPage() {
   const [username, setUsername] = useState("");
   const [grade, setGrade] = useState("");
   const [className, setClassName] = useState("");
+  const [asParliament, setAsParliament] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   
   // Student Accounts search/sort state
@@ -874,7 +876,7 @@ export default function AdminPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async (data: { username: string; grade: number; className: string }) => {
+    mutationFn: async (data: { username: string; grade: number; className: string; isParliamentMember: boolean }) => {
       return (await apiRequest("POST", "/api/admin/student-ids", data)).json();
     },
     onSuccess: (response: any) => {
@@ -886,6 +888,7 @@ export default function AdminPage() {
       setUsername("");
       setGrade("");
       setClassName("");
+      setAsParliament(false);
       queryClient.invalidateQueries({ queryKey: ["/api/admin/student-ids"] });
     },
     onError: (error: Error) => {
@@ -990,6 +993,7 @@ export default function AdminPage() {
         username: username.trim(),
         grade: parseInt(grade),
         className: className.trim().toUpperCase(),
+        isParliamentMember: asParliament,
       });
     }
   };
@@ -1144,6 +1148,16 @@ export default function AdminPage() {
                   </Select>
                 </div>
               </div>
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
+                <div className="space-y-1">
+                  <Label htmlFor="as-parliament">Student Parliament member</Label>
+                  <p className="text-xs text-muted-foreground">
+                    The student gets the Parliament tag on sign-up, and can sign up and sign in even while the site
+                    waits for the principal's approval (at /auth?staff), to create forms and read complaints.
+                  </p>
+                </div>
+                <Switch id="as-parliament" checked={asParliament} onCheckedChange={setAsParliament} data-testid="switch-as-parliament" />
+              </div>
               <Button 
                 type="submit" 
                 disabled={createMutation.isPending || !username.trim() || !grade || !className.trim()}
@@ -1248,6 +1262,7 @@ export default function AdminPage() {
                         <Badge variant={record.isAssigned ? "default" : "outline"}>
                           {record.isAssigned ? "Assigned" : "Available"}
                         </Badge>
+                        {record.isParliamentMember && <ParliamentBadge />}
                         {record.isAssigned && (
                           <span className="text-sm text-muted-foreground">
                             {new Date(record.assignedAt!).toLocaleDateString()}

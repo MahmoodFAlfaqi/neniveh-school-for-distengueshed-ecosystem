@@ -9,7 +9,8 @@ import { ThemeProvider, useTheme } from "@/contexts/theme";
 import { AppSidebar } from "@/components/app-sidebar";
 import { LanguageProvider, useI18n } from "@/lib/i18n";
 import { useSiteMode } from "@/hooks/use-site-mode";
-import { Hourglass } from "lucide-react";
+import { ClipboardList, Hourglass } from "lucide-react";
+import { canCreateForms } from "@/lib/forms-types";
 import AuthPage from "@/pages/auth";
 import NotFound from "@/pages/not-found";
 
@@ -35,6 +36,10 @@ const LegalPage = lazy(() => import("@/pages/legal"));
 const AdminReportsPage = lazy(() => import("@/pages/admin-reports"));
 const AdminComplaintsPage = lazy(() => import("@/pages/admin-complaints"));
 const ComplaintPage = lazy(() => import("@/pages/complaint"));
+const FormsPage = lazy(() => import("@/pages/forms"));
+const FormBuilderPage = lazy(() => import("@/pages/form-builder"));
+const FormViewPage = lazy(() => import("@/pages/form-view"));
+const FormResultsPage = lazy(() => import("@/pages/form-results"));
 
 type User = {
   id: string;
@@ -42,15 +47,17 @@ type User = {
   email: string;
   role: string;
   isParliamentMember?: boolean;
+  accountStatus?: string;
   theme?: "light" | "dark" | "system";
 };
 
 // Who may open a page. The server enforces this too; the guard just avoids showing
 // admin forms with empty data to people who can't use them.
-type Access = "any" | "admin" | "complaints";
+type Access = "any" | "admin" | "complaints" | "formCreator";
 function canOpen(user: User, access: Access) {
   if (access === "admin") return user.role === "admin";
   if (access === "complaints") return user.role === "admin" || !!user.isParliamentMember;
+  if (access === "formCreator") return canCreateForms(user);
   return true;
 }
 
@@ -92,6 +99,41 @@ function WaitingBanner() {
   );
 }
 
+// Required forms this person hasn't answered yet
+function PendingFormsBanner() {
+  const { t } = useI18n();
+  const [location] = useLocation();
+  const { data: pending = [] } = useQuery<{ id: string; title: string }[]>({
+    queryKey: ["/api/forms/pending"],
+    staleTime: 60_000,
+  });
+  // Not on the form itself
+  const shown = pending.filter((f) => !location.startsWith(`/forms/${f.id}`));
+  if (shown.length === 0) return null;
+  const one = shown.length === 1 ? shown[0] : null;
+  return (
+    <div
+      className="flex items-center gap-2 border-b border-primary/30 bg-primary/10 px-3 py-2 text-sm text-foreground md:px-6"
+      role="status"
+      data-testid="banner-pending-forms"
+    >
+      <ClipboardList className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">
+        {one ? (
+          <>
+            {t("forms.pending.one")} <bdi className="font-medium">{one.title}</bdi>
+          </>
+        ) : (
+          t("forms.pending.many", { n: shown.length })
+        )}
+      </span>
+      <Link href={one ? `/forms/${one.id}` : "/forms"} className="shrink-0 font-semibold text-primary underline underline-offset-2">
+        {one ? t("forms.pending.open") : t("forms.pending.all")}
+      </Link>
+    </div>
+  );
+}
+
 function AppHeader({ showWaiting }: { showWaiting: boolean }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const [location] = useLocation();
@@ -109,6 +151,7 @@ function AppHeader({ showWaiting }: { showWaiting: boolean }) {
         <h2 className="font-display text-sm font-semibold text-foreground truncate">{t("app.name")}</h2>
       </header>
       {showWaiting && <WaitingBanner />}
+      <PendingFormsBanner />
     </div>
   );
 }
@@ -170,6 +213,10 @@ const protectedRoutes: Array<[string, React.ComponentType, Access?]> = [
   ["/grades/:gradeNumber/:className", ClassDetailPage],
   ["/grades/:gradeNumber", GradeDetailPage],
   ["/grades", GradesPage],
+  ["/forms/new", FormBuilderPage, "formCreator"],
+  ["/forms/:id/results", FormResultsPage],
+  ["/forms/:id", FormViewPage],
+  ["/forms", FormsPage],
   ["/support", SupportPage],
   ["/study-sources", StudySourcesPage],
   ["/legal", LegalPage],

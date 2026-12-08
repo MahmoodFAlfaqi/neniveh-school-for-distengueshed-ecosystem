@@ -70,13 +70,18 @@ export function senderKey(rawIp: string | undefined): string {
   return "v4:" + (ip || "unknown");
 }
 
-async function ipHashFor(req: Request) {
-  return hmac(await getSecret(), "complaint-ip:" + senderKey(req.ip));
+/** Keyed hash of the sender's IP for one purpose; hashes for different purposes can't be linked */
+export async function senderHash(req: Request, purpose: string) {
+  return hmac(await getSecret(), `${purpose}:${senderKey(req.ip)}`);
+}
+
+function ipHashFor(req: Request) {
+  return senderHash(req, "complaint-ip");
 }
 
 // ---------- rate limiting (in memory, per instance) ----------
 
-function rateLimit(max: number, windowMs: number): RequestHandler {
+export function rateLimit(max: number, windowMs: number): RequestHandler {
   const hits = new Map<string, { count: number; resetAt: number }>();
   return (req, res, next) => {
     const now = Date.now();
@@ -118,14 +123,14 @@ function leadingZeroBits(buf: Buffer) {
   return bits;
 }
 
-async function issueChallenge() {
+export async function issueChallenge() {
   const payload = Buffer.from(JSON.stringify({ n: crypto.randomBytes(12).toString("base64url"), t: Date.now() })).toString("base64url");
   return `${payload}.${hmac(await getSecret(), "complaint-challenge:" + payload)}`;
 }
 
 type ChallengeCheck = { ok: true; nonce: string } | { ok: false; message: string };
 
-async function checkChallenge(challenge: string, solution: string): Promise<ChallengeCheck> {
+export async function checkChallenge(challenge: string, solution: string): Promise<ChallengeCheck> {
   const bad = { ok: false as const, message: "The security check failed. Please reload the page and try again." };
   const [payload, sig] = challenge.split(".");
   if (!payload || !sig) return bad;
@@ -141,7 +146,7 @@ async function checkChallenge(challenge: string, solution: string): Promise<Chal
   if (typeof data.n !== "string" || typeof data.t !== "number") return bad;
 
   const age = Date.now() - data.t;
-  if (age < MIN_FILL_MS) return { ok: false, message: "That was very fast. Please take a moment to check your complaint, then send it again." };
+  if (age < MIN_FILL_MS) return { ok: false, message: "That was very fast. Please take a moment to check what you wrote, then send it again." };
   if (age > CHALLENGE_TTL_MS) return { ok: false, message: "This form has expired. Please reload the page and try again." };
   if (usedChallenges.has(data.n)) return bad;
 
@@ -152,7 +157,7 @@ async function checkChallenge(challenge: string, solution: string): Promise<Chal
   return { ok: true, nonce: data.n };
 }
 
-function markChallengeUsed(nonce: string) {
+export function markChallengeUsed(nonce: string) {
   const now = Date.now();
   usedChallenges.forEach((expiry, key) => {
     if (expiry <= now) usedChallenges.delete(key);
@@ -197,17 +202,22 @@ export async function getSiteMode(): Promise<SiteMode> {
   return process.env.SITE_MODE === "open" ? "open" : "complaints";
 }
 
-/** Blocks student/teacher sign-in and sign-up while the site only takes complaints */
-export const requireOpenSite: RequestHandler = async (_req, res, next) => {
-  try {
-    if ((await getSiteMode()) === "complaints") {
-      return res.status(403).json({ message: "Accounts are not open yet. The site is waiting for the principal's approval." });
+/**
+ * While the site waits for the principal's approval, sign-in/sign-up is refused unless `allowed`
+ * says this person may come in anyway (teachers, Parliament members).
+ */
+export function allowWhileWaiting(allowed: (req: Request) => Promise<boolean>): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      if ((await getSiteMode()) === "complaints" && !(await allowed(req))) {
+        return res.status(403).json({ message: "Accounts are not open yet. The site is waiting for the principal's approval." });
+      }
+      next();
+    } catch (error) {
+      next(error);
     }
-    next();
-  } catch (error) {
-    next(error);
-  }
-};
+  };
+}
 
 // ---------- routes ----------
 

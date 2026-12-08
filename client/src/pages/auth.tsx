@@ -93,6 +93,12 @@ function WaitingForApproval() {
               </span>
             </Link>
           </Button>
+
+          <p className="pt-1 text-center text-sm">
+            <a href="/auth?staff" className="text-muted-foreground underline underline-offset-4 hover:text-foreground" data-testid="link-staff-signin">
+              {t("auth.staffLink")}
+            </a>
+          </p>
         </CardContent>
       </Card>
     </div>
