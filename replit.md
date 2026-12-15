@@ -30,7 +30,7 @@ The frontend is built with React, TypeScript, and Vite, utilizing Shadcn UI (bas
 -   **Teacher Management**: Teachers can be assigned to multiple subjects and sections. Only admins assign subjects and sections (also after a teacher claims the profile); teachers edit their own personal fields. Teacher registration codes and admin notes are only visible to admins.
 -   **Schedule Auto-Population**: In the schedule page (Sunday-Thursday school week), when a subject is selected, the teacher dropdown auto-populates with only teachers who teach that subject in the user's class section. Teacher is automatically cleared when subject changes.
 -   **Authentication System**: Three-tier system for Admins, Students, and Visitors.
-    -   **Admin Auth**: Requires the admin sign-up code (starts as the original code; the owner can change it on the Admin page), unique credentials, separate UI flow, 7-day persistent login.
+    -   **Admin Auth**: Requires the admin sign-up code (the ADMIN_REGISTRATION_CODE server setting until the owner sets one on the Admin page; with neither, admin sign-up is closed), unique credentials, separate UI flow, 7-day persistent login.
     -   **Owner**: The first admin to sign in becomes the owner. Only the owner can promote/demote/delete admins, change other admins' classes, hand over the admin role (ownership moves with it), and change the admin sign-up code. Stored in the `settings` table (`ownerUserId`).
     -   **Passwords**: Any signed-in user can change their password in Settings (signs out other remembered devices).
     -   **Admin Access & Classes**: Admins can open every grade and class scope without access codes. Admins can assign a grade/class to any admin (including themselves) and move students between classes from the Admin page. Students cannot change their own class.
@@ -68,8 +68,8 @@ Includes tables for `Users` (roles, gamification scores, peer-ratable metrics), 
 
 **Scopes System:** Three-tier hierarchy with public square scope (always accessible), grade scopes (grades 1-6), and class section scopes (format: grade-section, e.g., "1-A"). Each non-public scope has a unique access code. Admin UI provides full CRUD capabilities with comprehensive validation:
 - Public square: Always accessible scope with no access code required
-- Grade scopes: 6 grades with unique access codes (e.g., gaDrIE5Lo0, SolELo74F)
-- Class scopes: 30 sections across 6 grades (5 sections per grade: A-E) with unique codes (e.g., jtKJdrDS9K, HJdr3cVj90p)
+- Grade scopes: 6 grades, each with its own random access code (made when the scope is first created; never written in the code)
+- Class scopes: 30 sections across 6 grades (5 sections per grade: A-E), each with its own random access code
 - Referential integrity: Cannot delete grade scopes while child sections exist; cannot delete scopes with users, posts, events, or schedules
 - Parent-child validation: Section scopes require parent grade scope to exist before creation
 - Automatic seeding on server boot with safe duplicate-check logic (1 public + 6 grades + 30 sections = 37 total scopes)

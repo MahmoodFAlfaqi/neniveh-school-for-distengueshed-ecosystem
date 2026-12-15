@@ -1314,30 +1314,21 @@ export class DatabaseStorage implements IStorage {
     if (options.offset) query = query.offset(options.offset);
     const results = await query;
 
-    // Only look up the current user's likes/ratings for the posts on this page
+    // Only look up the current user's likes for the posts on this page
     const postIds = results.map((post) => post.id);
     const likedPostIds = new Set<string>();
-    const accuracyRatings = new Map<string, number>();
     if (userId && postIds.length > 0) {
-      const [likes, ratings] = await Promise.all([
-        db
-          .select({ postId: postReactions.postId })
-          .from(postReactions)
-          .where(and(eq(postReactions.userId, userId), inArray(postReactions.postId, postIds))),
-        db
-          .select({ postId: postAccuracyRatings.postId, rating: postAccuracyRatings.rating })
-          .from(postAccuracyRatings)
-          .where(and(eq(postAccuracyRatings.userId, userId), inArray(postAccuracyRatings.postId, postIds))),
-      ]);
+      const likes = await db
+        .select({ postId: postReactions.postId })
+        .from(postReactions)
+        .where(and(eq(postReactions.userId, userId), inArray(postReactions.postId, postIds)));
       likes.forEach((like) => likedPostIds.add(like.postId));
-      ratings.forEach((rating) => accuracyRatings.set(rating.postId, rating.rating));
     }
 
     return results.map((post) => ({
       ...post,
       authorCredibilityScore: post.authorCredibilityScore ?? 0,
       isLikedByCurrentUser: likedPostIds.has(post.id),
-      currentUserAccuracyRating: accuracyRatings.get(post.id) ?? null,
       author: {
         name: post.authorName || "Unknown User",
         role: post.authorRole || "student",

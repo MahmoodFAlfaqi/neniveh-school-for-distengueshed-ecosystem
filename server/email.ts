@@ -11,6 +11,22 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+// The site's public address for links in emails. Set PUBLIC_BASE_URL on the host,
+// e.g. https://your-site.onrender.com (Render also provides RENDER_EXTERNAL_URL).
+function publicBaseUrl(): string {
+  const configured =
+    process.env.PUBLIC_BASE_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : "");
+  if (configured) return configured.replace(/\/+$/, "");
+  console.warn("[EMAIL] PUBLIC_BASE_URL is not set; reset links will point to localhost");
+  return `http://localhost:${process.env.PORT || "5000"}`;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
 export async function sendPasswordResetEmail(
   toEmail: string,
   resetToken: string,
@@ -21,7 +37,7 @@ export async function sendPasswordResetEmail(
     return false;
   }
 
-  const resetUrl = `${process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : "http://localhost:5000"}/forgot-password?token=${resetToken}`;
+  const resetUrl = `${publicBaseUrl()}/forgot-password?token=${encodeURIComponent(resetToken)}`;
 
   const mailOptions = {
     from: `"School Community" <${GMAIL_USER}>`,
@@ -30,7 +46,7 @@ export async function sendPasswordResetEmail(
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <h2 style="color: #6366f1;">Password Reset Request</h2>
-        <p>Hello ${userName},</p>
+        <p>Hello ${escapeHtml(userName)},</p>
         <p>We received a request to reset your password for your School Community account.</p>
         <p>Your password reset token is:</p>
         <div style="background-color: #f3f4f6; padding: 15px; border-radius: 8px; margin: 20px 0; text-align: center;">

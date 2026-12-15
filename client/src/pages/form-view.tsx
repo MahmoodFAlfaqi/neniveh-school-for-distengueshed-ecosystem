@@ -485,7 +485,7 @@ function AnswerForm({
 
       {/* Honeypot: hidden from people and screen readers; bots tend to fill it */}
       {form.needsBotCheck && (
-        <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+        <div aria-hidden="true" style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, border: 0, overflow: "hidden", clip: "rect(0 0 0 0)", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>
           <label htmlFor={`form-website-${form.id}`}>Website</label>
           <input id={`form-website-${form.id}`} name="website" type="text" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
         </div>

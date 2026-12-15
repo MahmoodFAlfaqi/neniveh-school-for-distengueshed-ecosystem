@@ -67,5 +67,3 @@ integrations = ["javascript_database:1.0.0", "javascript_openai_ai_integrations:
 
 [userenv]
 
-[userenv.shared]
-ADMIN_DEFAULT_PASSWORD = "NOTHINg27$"

@@ -43,6 +43,10 @@ export default function GradeDetail() {
   const classes = ["A", "B", "C", "D", "E"];
 
   // Fetch all scopes to find this grade's scope
+  // Class pages list students, so they are for school accounts only
+  const { data: me } = useQuery<{ role?: string }>({ queryKey: ["/api/auth/me"] });
+  const isVisitor = !me || me.role === "visitor";
+
   const { data: scopes } = useQuery<Scope[]>({
     queryKey: ["/api/scopes"],
   });
@@ -100,6 +104,7 @@ export default function GradeDetail() {
         </div>
 
         {/* Classes Section */}
+        {!isVisitor && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -129,6 +134,7 @@ export default function GradeDetail() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* News & Events Tabs */}
         <Tabs defaultValue="news" className="w-full">

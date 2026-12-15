@@ -53,11 +53,13 @@ type User = {
 
 // Who may open a page. The server enforces this too; the guard just avoids showing
 // admin forms with empty data to people who can't use them.
-type Access = "any" | "admin" | "complaints" | "formCreator";
+type Access = "any" | "member" | "admin" | "complaints" | "formCreator";
 function canOpen(user: User, access: Access) {
   if (access === "admin") return user.role === "admin";
   if (access === "complaints") return user.role === "admin" || !!user.isParliamentMember;
   if (access === "formCreator") return canCreateForms(user);
+  // Pages with students' personal details: school accounts only, never visitors
+  if (access === "member") return user.role !== "visitor";
   return true;
 }
 
@@ -203,14 +205,14 @@ const protectedRoutes: Array<[string, React.ComponentType, Access?]> = [
   ["/keys", KeysPage],
   ["/teachers/:id", TeacherDetailPage],
   ["/teachers", TeachersPage],
-  ["/schedule", SchedulePage],
-  ["/profile/:userId", ProfilePage],
-  ["/profile", ProfilePage],
+  ["/schedule", SchedulePage, "member"],
+  ["/profile/:userId", ProfilePage, "member"],
+  ["/profile", ProfilePage, "member"],
   ["/settings", SettingsPage],
   ["/admin/reports", AdminReportsPage, "admin"],
   ["/admin/complaints", AdminComplaintsPage, "complaints"],
   ["/admin", AdminPage, "admin"],
-  ["/grades/:gradeNumber/:className", ClassDetailPage],
+  ["/grades/:gradeNumber/:className", ClassDetailPage, "member"],
   ["/grades/:gradeNumber", GradeDetailPage],
   ["/grades", GradesPage],
   ["/forms/new", FormBuilderPage, "formCreator"],

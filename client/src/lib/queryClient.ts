@@ -35,7 +35,32 @@ export async function apiRequest(
   });
 
   await throwIfResNotOk(res);
-  return res;
+  // Read the whole reply before returning. The server may finish saving the session only
+  // after it starts sending, so the next request could otherwise arrive too early.
+  const body = await res.text();
+  return new Response(res.status === 204 || res.status === 304 ? null : body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+}
+
+/**
+ * Send a sign-in request, then load the signed-in person before returning, so the next
+ * page already knows who they are (otherwise it can bounce them back to the sign-in page).
+ */
+export async function signInAndLoadUser(url: string, data: unknown): Promise<unknown> {
+  await apiRequest("POST", url, data);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" });
+    if (res.ok) {
+      const me = await res.json();
+      queryClient.setQueryData(["/api/auth/me"], me);
+      return me;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  throw new Error("You were signed in, but the page could not load your account. Please try again.");
 }
 
 type UnauthorizedBehavior = "returnNull" | "throw";

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { signInAndLoadUser } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,9 +42,8 @@ function WaitingForApproval() {
   const { t } = useI18n();
 
   const visitorMutation = useMutation({
-    mutationFn: async () => apiRequest("POST", "/api/auth/visitor", {}),
+    mutationFn: async () => signInAndLoadUser("/api/auth/visitor", {}),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -163,14 +162,13 @@ function FullAuthPage() {
 
   const registerMutation = useMutation({
     mutationFn: async (data: typeof registerData) => {
-      return await apiRequest("POST", "/api/auth/register", data);
+      return await signInAndLoadUser("/api/auth/register", data);
     },
     onSuccess: () => {
       toast({
         title: "Registration successful",
         description: "You've been automatically logged in",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -184,10 +182,9 @@ function FullAuthPage() {
 
   const loginMutation = useMutation({
     mutationFn: async (data: typeof loginData) => {
-      return await apiRequest("POST", "/api/auth/login", data);
+      return await signInAndLoadUser("/api/auth/login", data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -201,14 +198,13 @@ function FullAuthPage() {
 
   const adminRegisterMutation = useMutation({
     mutationFn: async (data: typeof adminRegisterData) => {
-      return await apiRequest("POST", "/api/auth/admin/register", data);
+      return await signInAndLoadUser("/api/auth/admin/register", data);
     },
     onSuccess: () => {
       toast({
         title: "Admin registration successful",
         description: "You've been automatically logged in",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -222,10 +218,9 @@ function FullAuthPage() {
 
   const adminLoginMutation = useMutation({
     mutationFn: async (data: typeof adminLoginData) => {
-      return await apiRequest("POST", "/api/auth/admin/login", data);
+      return await signInAndLoadUser("/api/auth/admin/login", data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -239,14 +234,13 @@ function FullAuthPage() {
 
   const teacherRegisterMutation = useMutation({
     mutationFn: async (data: typeof teacherRegisterData) => {
-      return await apiRequest("POST", "/api/auth/teacher/register", data);
+      return await signInAndLoadUser("/api/auth/teacher/register", data);
     },
     onSuccess: () => {
       toast({
         title: "Teacher registration successful",
         description: "You've been automatically logged in",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -260,10 +254,9 @@ function FullAuthPage() {
 
   const teacherLoginMutation = useMutation({
     mutationFn: async (data: typeof teacherLoginData) => {
-      return await apiRequest("POST", "/api/auth/teacher/login", data);
+      return await signInAndLoadUser("/api/auth/teacher/login", data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {
@@ -277,10 +270,9 @@ function FullAuthPage() {
 
   const visitorMutation = useMutation({
     mutationFn: async () => {
-      return await apiRequest("POST", "/api/auth/visitor", {});
+      return await signInAndLoadUser("/api/auth/visitor", {});
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
       navigate("/");
     },
     onError: (error: Error) => {

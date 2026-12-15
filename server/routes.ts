@@ -1,14 +1,14 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import express from "express";
 import { createServer, type Server } from "http";
-import { promises as fs } from "fs";
-import path from "path";
 import crypto from "crypto";
 import { storage } from "./storage";
 import { db } from "./db";
+import { eq } from "drizzle-orm";
 import { 
   type User,
   users,
+  posts,
+  studySources,
   insertUserSchema,
   insertPostSchema,
   insertEventSchema,
@@ -31,7 +31,7 @@ import {
 import bcrypt from "bcrypt";
 import { z } from "zod";
 import { requireModeration, moderateContentEnhanced, calculatePunishment } from "./moderation";
-import { upload, getMediaType } from "./upload";
+import { uploadSingle, getMediaType, serveUpload, deleteUploadedFile } from "./upload";
 import { registerComplaintRoutes, allowWhileWaiting, getSiteMode } from "./complaints";
 import { registerFormRoutes } from "./forms";
 
@@ -103,6 +103,26 @@ async function requireNonVisitor(req: Request, res: Response, next: NextFunction
   next();
 }
 
+// Real accounts only (not visitors). Used for pages with students' personal details,
+// which must not be readable by anyone on the internet. Unlike requireNonVisitor this
+// still lets suspended accounts read.
+async function requireMember(req: Request, res: Response, next: NextFunction) {
+  if (!req.session.userId) {
+    if (req.session.isVisitor) {
+      return res.status(403).json({ message: "Sign in with a school account to see this." });
+    }
+    return res.status(401).json({ message: "Authentication required" });
+  }
+  const user = await storage.getUser(req.session.userId);
+  if (!user) {
+    return res.status(401).json({ message: "User not found" });
+  }
+  if (user.role === "visitor") {
+    return res.status(403).json({ message: "Sign in with a school account to see this." });
+  }
+  next();
+}
+
 // Scope access check that also handles session-only visitors (public scope only)
 async function canAccessScope(req: Request, scopeId: string | null | undefined): Promise<boolean> {
   if (!scopeId) return true;
@@ -132,15 +152,28 @@ async function isAdminSession(req: Request): Promise<boolean> {
 
 const MIN_PASSWORD_LENGTH = 8;
 
-// Original admin sign-up code. The owner can replace it from the Admin page (stored hashed in settings).
-const DEFAULT_ADMIN_CODE = "NOTHINg27$";
+// Admin sign-up code. The owner can set one on the Admin page (stored hashed in settings).
+// Until then it comes from the ADMIN_REGISTRATION_CODE setting on the server. With neither,
+// admin sign-up is closed. There is deliberately no built-in default.
+async function adminSignupCode(): Promise<{ hash: string } | { plain: string } | null> {
+  const stored = await storage.getSetting("adminRegistrationCodeHash");
+  if (stored?.value) return { hash: stored.value };
+  const fromEnv = process.env.ADMIN_REGISTRATION_CODE;
+  if (fromEnv && fromEnv.length > 0) return { plain: fromEnv };
+  return null;
+}
+
+function sameText(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 
 async function verifyAdminCode(code: string): Promise<boolean> {
-  const stored = await storage.getSetting("adminRegistrationCodeHash");
-  if (stored?.value) {
-    return bcrypt.compare(code, stored.value);
-  }
-  return code === (process.env.ADMIN_REGISTRATION_CODE || process.env.ADMIN_DEFAULT_PASSWORD || DEFAULT_ADMIN_CODE);
+  const expected = await adminSignupCode();
+  if (!expected) return false;
+  if ("hash" in expected) return bcrypt.compare(code, expected.hash);
+  return sameText(code, expected.plain);
 }
 
 // The first admin to sign in becomes the owner (full privileges, cannot be demoted or deleted)
@@ -354,7 +387,11 @@ console.log("[AUTH] Session set:", req.session.userId);
         return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
       }
 
-if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
+      if (!(await adminSignupCode())) {
+        return res.status(403).json({ message: "Admin sign-up is closed. Ask the site owner to set an admin sign-up code." });
+      }
+
+      if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
         return res.status(429).json({ message: "Too many attempts. Please try again in 15 minutes." });
       }
 
@@ -884,7 +921,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Get user by ID (public profile)
-  app.get("/api/users/:userId", requireAuth, async (req, res) => {
+  app.get("/api/users/:userId", requireMember, async (req, res) => {
     try {
       const user = await storage.getUser(req.params.userId);
       if (!user) {
@@ -1566,7 +1603,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
   
   // Get user stats (public - for profile cards)
-  app.get("/api/users/:userId/stats", requireAuth, async (req, res) => {
+  app.get("/api/users/:userId/stats", requireMember, async (req, res) => {
     try {
       const user = await storage.getUser(req.params.userId);
       if (!user) {
@@ -1589,7 +1626,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
 
   // Get students by class
-  app.get("/api/classes/:grade/:className/students", requireAuth, async (req, res) => {
+  app.get("/api/classes/:grade/:className/students", requireMember, async (req, res) => {
     try {
       const { grade, className } = req.params;
       const gradeNum = parseInt(grade);
@@ -1734,7 +1771,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   // ==================== POSTS ====================
   
   // Create post (uses authenticated user) with optional file upload
-  app.post("/api/posts", requireAuth, requireNonVisitor, upload.single('media'), async (req, res) => {
+  app.post("/api/posts", requireAuth, requireNonVisitor, uploadSingle('media'), async (req, res) => {
     try {
       // Moderate content before saving (only if content is provided)
       if (req.body.content?.trim()) {
@@ -1874,6 +1911,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
       if (!success) {
         return res.status(500).json({ message: "Failed to delete post" });
       }
+      await deleteUploadedFile(post.mediaUrl);
       
       res.json({ message: "Post deleted successfully" });
     } catch (error) {
@@ -1922,27 +1960,10 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
     }
   });
 
-  // Rate post accuracy (1-5 stars)
-  app.post("/api/posts/:id/rate-accuracy", requireAuth, requireNonVisitor, async (req, res) => {
-    try {
-      const postId = req.params.id;
-      const userId = req.session.userId!;
-      const { rating } = req.body;
-      
-      // Validate rating
-      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-        return res.status(400).json({ message: "Rating must be an integer between 1 and 5" });
-      }
-      if (!(await canAccessPost(req, postId))) {
-        return res.status(404).json({ message: "Post not found" });
-      }
-      
-      const result = await storage.ratePostAccuracy(postId, userId, rating);
-      res.json({ success: true, rating: result.rating });
-    } catch (error) {
-      console.error("Failed to rate post accuracy:", error);
-      res.status(500).json({ message: "Failed to rate post accuracy" });
-    }
+  // Students no longer rate each other's posts. The old ratings stay in the database but
+  // are not used, and this address now refuses new ones.
+  app.post("/api/posts/:id/rate-accuracy", (_req, res) => {
+    res.status(410).json({ message: "Rating other people's posts has been removed." });
   });
 
   // ==================== EVENTS ====================
@@ -2168,7 +2189,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
   
   // Get schedules for a scope
-  app.get("/api/schedules/:scopeId", requireAuth, async (req, res) => {
+  app.get("/api/schedules/:scopeId", requireMember, async (req, res) => {
     try {
       const schedules = await storage.getSchedules(req.params.scopeId);
       res.json(schedules);
@@ -2895,7 +2916,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
   });
   
   // Create study source with file upload
-  app.post("/api/study-sources", requireAuth, requireNonVisitor, upload.single("file"), async (req, res) => {
+  app.post("/api/study-sources", requireAuth, requireNonVisitor, uploadSingle("file"), async (req, res) => {
     try {
       const userId = req.session.userId!;
       const file = req.file;
@@ -2957,6 +2978,7 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
       if (!deleted) {
         return res.status(500).json({ message: "Failed to delete study source" });
       }
+      await deleteUploadedFile(source.fileUrl);
       
       console.log("[STUDY SOURCE DELETE] Success:", sourceId);
       res.json({ message: "Study source deleted successfully" });
@@ -3134,15 +3156,16 @@ if (await storage.isAccountLocked(`admin-register:${req.ip}`)) {
 
   // ==================== FILE UPLOADS ====================
   
-  // Ensure uploads directory exists and serve uploaded files
-  const UPLOAD_DIR = path.join(process.cwd(), "uploads");
-  try {
-    await fs.mkdir(UPLOAD_DIR, { recursive: true });
-  } catch (error) {
-    console.error("Failed to create uploads directory:", error);
-    // Continue anyway - static serving will fail gracefully
-  }
-  app.use('/uploads', express.static(UPLOAD_DIR));
+  // Serve uploaded files safely (fixed types, no sniffing, documents download).
+  // A file is only served while its post or study file exists, and files that belong to a
+  // grade or class are only served to people who can open that grade or class.
+  app.get("/uploads/:name", serveUpload(async (req, url) => {
+    const [post] = await db.select({ scopeId: posts.scopeId }).from(posts).where(eq(posts.mediaUrl, url)).limit(1);
+    if (post) return canAccessScope(req, post.scopeId);
+    const [source] = await db.select({ scopeId: studySources.scopeId }).from(studySources).where(eq(studySources.fileUrl, url)).limit(1);
+    if (source) return canAccessScope(req, source.scopeId);
+    return false;
+  }));
 
   const httpServer = createServer(app);
 

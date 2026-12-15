@@ -1,4 +1,13 @@
+import crypto from "crypto";
 import { storage } from "./storage";
+
+// Random access code, e.g. "k7Qm2xPz9a". Codes are never written in the repository.
+function randomAccessCode(length = 10): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  let code = "";
+  for (let i = 0; i < length; i++) code += alphabet[crypto.randomInt(alphabet.length)];
+  return code;
+}
 
 /**
  * Seed scopes and access codes on server startup
@@ -27,20 +36,20 @@ export async function seedScopes() {
     
     // Grade Scopes (6 grades)
     const gradeScopes = [
-      { grade: 1, accessCode: "gaDrIE5Lo0" },
-      { grade: 2, accessCode: "SolELo74F" },
-      { grade: 3, accessCode: "3FojUvCk02" },
-      { grade: 4, accessCode: "Dm8OnmTj5" },
-      { grade: 5, accessCode: "BloIfc63CjH" },
-      { grade: 6, accessCode: "tiKoEjN6A2" },
+      { grade: 1 },
+      { grade: 2 },
+      { grade: 3 },
+      { grade: 4 },
+      { grade: 5 },
+      { grade: 6 },
     ];
     
-    for (const { grade, accessCode } of gradeScopes) {
+    for (const { grade } of gradeScopes) {
       await storage.createScope({
         name: `Grade ${grade}`,
         type: "grade",
         gradeNumber: grade,
-        accessCode,
+        accessCode: randomAccessCode(),
       });
     }
     console.log(`[SEED] ✓ Created ${gradeScopes.length} grade scopes`);
@@ -48,50 +57,50 @@ export async function seedScopes() {
     // Class Scopes (5 classes per grade: A, B, C, D, E)
     const classScopes = [
       // Grade 1
-      { grade: 1, section: "A", accessCode: "jtKJdrDS9K" },
-      { grade: 1, section: "B", accessCode: "HJdr3cVj90p" },
-      { grade: 1, section: "C", accessCode: "Poij8gdf4s" },
-      { grade: 1, section: "D", accessCode: "Gytrf6J9lkyF" },
-      { grade: 1, section: "E", accessCode: "Sdfe57YIJkl" },
+      { grade: 1, section: "A" },
+      { grade: 1, section: "B" },
+      { grade: 1, section: "C" },
+      { grade: 1, section: "D" },
+      { grade: 1, section: "E" },
       // Grade 2
-      { grade: 2, section: "A", accessCode: "juyGAY63D" },
-      { grade: 2, section: "B", accessCode: "LijKmnBesa3f" },
-      { grade: 2, section: "C", accessCode: "TcdsE7TkjO31" },
-      { grade: 2, section: "D", accessCode: "EcSfC7AhPsE7" },
-      { grade: 2, section: "E", accessCode: "FkhfUvCmjK75" },
+      { grade: 2, section: "A" },
+      { grade: 2, section: "B" },
+      { grade: 2, section: "C" },
+      { grade: 2, section: "D" },
+      { grade: 2, section: "E" },
       // Grade 3
-      { grade: 3, section: "A", accessCode: "SkoiyHifI67T" },
-      { grade: 3, section: "B", accessCode: "NkuEfdRjyU8" },
-      { grade: 3, section: "C", accessCode: "Rover3Black" },
-      { grade: 3, section: "D", accessCode: "hgtyuGPT67" },
-      { grade: 3, section: "E", accessCode: "lsihyxXxfa645" },
+      { grade: 3, section: "A" },
+      { grade: 3, section: "B" },
+      { grade: 3, section: "C" },
+      { grade: 3, section: "D" },
+      { grade: 3, section: "E" },
       // Grade 4
-      { grade: 4, section: "A", accessCode: "u7T59x92Gp" },
-      { grade: 4, section: "B", accessCode: "XDfh65trfc" },
-      { grade: 4, section: "C", accessCode: "Lokoko6768h" },
-      { grade: 4, section: "D", accessCode: "FOwO7cEjMBjOfY75" },
-      { grade: 4, section: "E", accessCode: "GjiAfdYk75" },
+      { grade: 4, section: "A" },
+      { grade: 4, section: "B" },
+      { grade: 4, section: "C" },
+      { grade: 4, section: "D" },
+      { grade: 4, section: "E" },
       // Grade 5
-      { grade: 5, section: "A", accessCode: "Mahmood75fd5" },
-      { grade: 5, section: "B", accessCode: "Senpai8YDf" },
-      { grade: 5, section: "C", accessCode: "SHkjtfOnmjT76d" },
-      { grade: 5, section: "D", accessCode: "911EMERGENCY9" },
-      { grade: 5, section: "E", accessCode: "Htsxd44Ate" },
+      { grade: 5, section: "A" },
+      { grade: 5, section: "B" },
+      { grade: 5, section: "C" },
+      { grade: 5, section: "D" },
+      { grade: 5, section: "E" },
       // Grade 6
-      { grade: 6, section: "A", accessCode: "FoFo6ds5Boy" },
-      { grade: 6, section: "B", accessCode: "LmjuOdV5E" },
-      { grade: 6, section: "C", accessCode: "THX53dciyilG" },
-      { grade: 6, section: "D", accessCode: "legfsxrtut7" },
-      { grade: 6, section: "E", accessCode: "AREURIGHT7" },
+      { grade: 6, section: "A" },
+      { grade: 6, section: "B" },
+      { grade: 6, section: "C" },
+      { grade: 6, section: "D" },
+      { grade: 6, section: "E" },
     ];
     
-    for (const { grade, section, accessCode } of classScopes) {
+    for (const { grade, section } of classScopes) {
       const sectionName = `${grade}-${section}`;
       await storage.createScope({
         name: `Class ${sectionName}`,
         type: "section",
         sectionName,
-        accessCode,
+        accessCode: randomAccessCode(),
       });
     }
     

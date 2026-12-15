@@ -4,3 +4,8 @@ dist
 server/public
 vite.config.ts.*
 *.tar.gz
+# Local and runtime files that must never be committed
+uploads/
+.env
+.env.*
+.local/

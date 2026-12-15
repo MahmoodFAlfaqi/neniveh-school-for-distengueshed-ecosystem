@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import express, { type Request, Response, NextFunction } from "express";
 import session from "express-session";
 import cookieParser from "cookie-parser";
@@ -19,9 +20,27 @@ const app = express();
 // Check with GET /api/admin/ip-check after deploying.
 app.set('trust proxy', Number.parseInt(process.env.TRUST_PROXY_HOPS || "1", 10) || 1);
 
-if (process.env.NODE_ENV === "production" && !process.env.SESSION_SECRET) {
-  console.warn("[SECURITY] SESSION_SECRET is not set; sessions are signed with a public default. Set it in Secrets.");
+// Sessions must be signed with a secret only the server knows. A built-in fallback would be
+// public (this repository is open source), so production refuses to start without one.
+const isProduction = process.env.NODE_ENV === "production";
+if (isProduction && !process.env.SESSION_SECRET) {
+  console.error("[SECURITY] SESSION_SECRET is not set. Set it in the host's environment settings (a long random value). Refusing to start.");
+  process.exit(1);
 }
+const sessionSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+
+// Basic security headers for every response
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+  if (isProduction) {
+    res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+  }
+  next();
+});
 
 // Cookie parser middleware (for remember-me tokens)
 app.use(cookieParser());
@@ -37,7 +56,7 @@ app.use(
       tableName: "session",
       createTableIfMissing: true,
     }),
-    secret: process.env.SESSION_SECRET || "school-community-secret-key",
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     cookie: {
