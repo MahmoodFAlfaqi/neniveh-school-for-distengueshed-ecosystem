@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Star, ArrowLeft, Shield, Edit, CheckCircle, Key } from "lucide-react";
+import { Star, ArrowLeft, Edit, CheckCircle, Key } from "lucide-react";
 import { useUser } from "@/hooks/use-user";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -98,6 +98,9 @@ export default function TeacherDetailPage() {
   });
   const [newAchievement, setNewAchievement] = useState("");
 
+  // Only students rate teachers (the server checks this too)
+  const canRate = user?.role === "student";
+
   const { data, isLoading } = useQuery<TeacherWithReviews>({
     queryKey: ["/api/teachers", id],
     enabled: !!id,
@@ -109,8 +112,8 @@ export default function TeacherDetailPage() {
   });
 
   const { data: existingFeedback } = useQuery<TeacherFeedback | null>({
-    queryKey: ["/api/teachers", id, "my-feedback"],
-    enabled: !!id && user && user.role !== "visitor",
+    queryKey: ["/api/teachers", id, "feedback", "my-feedback"],
+    enabled: !!id && canRate,
   });
 
   const submitFeedbackMutation = useMutation({
@@ -136,7 +139,7 @@ export default function TeacherDetailPage() {
         description: isUpdate ? "Your feedback has been updated!" : "Thank you for your feedback!",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/teachers", id, "feedback"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/teachers", id, "my-feedback"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/teachers", id, "feedback", "my-feedback"] });
       setFeedbackDialogOpen(false);
       // Reset form
       setFeedback({
@@ -213,27 +216,6 @@ export default function TeacherDetailPage() {
     }
   };
 
-  // Claim teacher profile mutation
-  const claimProfileMutation = useMutation({
-    mutationFn: async () => {
-      return await apiRequest("POST", `/api/teachers/${id}/claim`);
-    },
-    onSuccess: () => {
-      toast({
-        title: "Profile claimed",
-        description: "You have successfully claimed this teacher profile.",
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/teachers", id] });
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to claim profile",
-        variant: "destructive",
-      });
-    },
-  });
 
   // Edit teacher profile mutation
   const editProfileMutation = useMutation({
@@ -278,8 +260,6 @@ export default function TeacherDetailPage() {
     },
   });
 
-  // Check if current user can claim this profile
-  const canClaimProfile = user && user.role === "teacher" && data?.teacher && !data.teacher.isClaimed;
   
   // Check if current user owns this profile
   const isProfileOwner = user && data?.teacher && data.teacher.claimedByUserId === user.id;
@@ -363,7 +343,7 @@ export default function TeacherDetailPage() {
   const { teacher, reviews, averageRating } = data;
 
   return (
-    <div className="container mx-auto p-6 max-w-4xl">
+    <div className="container mx-auto p-4 sm:p-6 max-w-4xl">
       <Link href="/teachers">
         <Button variant="ghost" className="mb-6" data-testid="button-back">
           <ArrowLeft className="w-4 h-4 mr-2" />
@@ -372,18 +352,18 @@ export default function TeacherDetailPage() {
       </Link>
 
       <Card className="mb-6">
-        <CardContent className="p-6">
-          <div className="flex items-start gap-6">
-            <Avatar className="w-24 h-24" data-testid="avatar-teacher">
+        <CardContent className="p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+            <Avatar className="w-20 h-20 sm:w-24 sm:h-24 shrink-0" data-testid="avatar-teacher">
               <AvatarImage src={teacher.photoUrl || undefined} alt={teacher.name} />
               <AvatarFallback className="text-2xl">
                 {teacher.name.split(" ").map(n => n[0]).join("").slice(0, 2)}
               </AvatarFallback>
             </Avatar>
-            <div className="flex-1">
-              <div className="flex items-center justify-between mb-2">
-                <h1 className="text-3xl font-bold" data-testid="text-teacher-name">{teacher.name}</h1>
-                <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0 w-full">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h1 className="text-2xl sm:text-3xl font-bold break-words min-w-0" data-testid="text-teacher-name">{teacher.name}</h1>
+                <div className="flex flex-wrap items-center gap-2">
                   {/* Claim status badge */}
                   {teacher.isClaimed && (
                     <Badge variant="outline" className="text-green-600 border-green-600" data-testid="badge-claimed">
@@ -392,18 +372,6 @@ export default function TeacherDetailPage() {
                     </Badge>
                   )}
                   
-                  {/* Claim button for unclaimed profiles */}
-                  {canClaimProfile && (
-                    <Button
-                      variant="default"
-                      onClick={() => claimProfileMutation.mutate()}
-                      disabled={claimProfileMutation.isPending}
-                      data-testid="button-claim-profile"
-                    >
-                      <Shield className="w-4 h-4 mr-2" />
-                      {claimProfileMutation.isPending ? "Claiming..." : "Claim Profile"}
-                    </Button>
-                  )}
                   
                   {/* Edit button for profile owner */}
                   {isProfileOwner && (
@@ -504,7 +472,7 @@ export default function TeacherDetailPage() {
       </Card>
 
       {/* Rate Button - Only for logged in non-visitor users */}
-      {user && user.role !== "visitor" && (
+      {canRate && (
         <div className="mb-6 flex justify-end">
           <Button 
             onClick={handleOpenFeedbackDialog}
@@ -540,7 +508,7 @@ export default function TeacherDetailPage() {
                   onValueChange={(value) =>
                     setFeedback({ ...feedback, [key]: parseInt(value) })
                   }
-                  className="flex gap-4"
+                  className="flex flex-wrap gap-x-4 gap-y-2"
                 >
                   {[1, 2, 3, 4, 5].map((rating) => (
                     <div key={rating} className="flex items-center space-x-2">
@@ -663,7 +631,7 @@ export default function TeacherDetailPage() {
               <p className="text-sm text-muted-foreground">
                 Based on {feedbackStats.count} feedback submission{feedbackStats.count !== 1 ? "s" : ""}
               </p>
-              <div className="w-full h-96 flex justify-center">
+              <div className="w-full h-72 sm:h-96 flex justify-center">
                 <ResponsiveContainer width="100%" height="100%">
                   <RadarChart
                     data={[
@@ -692,12 +660,12 @@ export default function TeacherDetailPage() {
                         value: feedbackStats.averages.improvement,
                       },
                     ]}
-                    margin={{ top: 20, right: 30, bottom: 20, left: 30 }}
+                    margin={{ top: 16, right: 24, bottom: 16, left: 24 }}
                   >
                     <PolarGrid stroke="currentColor" strokeOpacity={0.2} />
                     <PolarAngleAxis
                       dataKey="name"
-                      tick={{ fontSize: 12 }}
+                      tick={{ fontSize: 11 }}
                       stroke="currentColor"
                       strokeOpacity={0.5}
                     />

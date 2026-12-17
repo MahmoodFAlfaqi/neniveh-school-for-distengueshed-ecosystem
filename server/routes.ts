@@ -230,6 +230,15 @@ function regenerateSession(req: Request): Promise<void> {
   });
 }
 
+// Only students rate teachers (teachers and admins cannot rate themselves or colleagues)
+async function requireStudent(req: Request, res: Response, next: NextFunction) {
+  const user = req.session.userId ? await storage.getUser(req.session.userId) : undefined;
+  if (user?.role !== "student") {
+    return res.status(403).json({ message: "Only students can rate teachers" });
+  }
+  next();
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // ==================== AUTHENTICATION ====================
   
@@ -540,7 +549,8 @@ console.log("[AUTH] Session set:", req.session.userId);
   // Teacher Registration
   app.post("/api/auth/teacher/register", async (req, res) => {
     try {
-      const { username, teacherId, email, password, phone } = req.body;
+      const { username, email, password, phone } = req.body;
+      const teacherId = typeof req.body?.teacherId === "string" ? req.body.teacherId.trim().toUpperCase() : "";
       
       console.log("[TEACHER_REGISTER] Registration attempt for:", username, "with teacherId:", teacherId);
       
@@ -2523,7 +2533,7 @@ console.log("[AUTH] Session set:", req.session.userId);
   });
 
   // Create or update teacher feedback
-  app.post("/api/teachers/:id/feedback", requireAuth, requireNonVisitor, async (req, res) => {
+  app.post("/api/teachers/:id/feedback", requireAuth, requireNonVisitor, requireStudent, async (req, res) => {
     try {
       console.log("[FEEDBACK CREATE] Received body:", JSON.stringify(req.body));
       const feedbackData = insertTeacherFeedbackSchema.parse({
@@ -2551,7 +2561,7 @@ console.log("[AUTH] Session set:", req.session.userId);
   });
 
   // Update teacher feedback
-  app.patch("/api/teachers/:id/feedback", requireAuth, requireNonVisitor, async (req, res) => {
+  app.patch("/api/teachers/:id/feedback", requireAuth, requireNonVisitor, requireStudent, async (req, res) => {
     try {
       console.log("[FEEDBACK UPDATE] Received body:", JSON.stringify(req.body));
       const teacherId = req.params.id;
@@ -3166,6 +3176,11 @@ console.log("[AUTH] Session set:", req.session.userId);
     if (source) return canAccessScope(req, source.scopeId);
     return false;
   }));
+
+  // Any other /api address does not exist: say so instead of falling through to the web page
+  app.all("/api/*", (_req, res) => {
+    res.status(404).json({ message: "Not found" });
+  });
 
   const httpServer = createServer(app);
 
