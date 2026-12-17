@@ -6,6 +6,7 @@ import connectPgSimple from "connect-pg-simple";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { seedAdminAccounts } from "./seed-admins";
+import { resetOwnerPasswordFromEnv } from "./owner-reset";
 import { seedScopes } from "./seed-scopes";
 import { storage } from "./storage";
 import { pool } from "./db";
@@ -194,6 +195,7 @@ app.use((req, res, next) => {
 
   // Automatically seed admin accounts and scopes on startup
   await seedAdminAccounts();
+  await resetOwnerPasswordFromEnv();
   await seedScopes();
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
