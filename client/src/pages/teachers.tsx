@@ -8,6 +8,8 @@ import { Star, Plus, UserPlus, Trash2 } from "lucide-react";
 import { useUser } from "@/hooks/use-user";
 import { useState } from "react";
 import { TeacherManagementDialog } from "@/components/TeacherManagementDialog";
+import { StaffRoleBadge } from "@/components/StaffRoleBadge";
+import { EyeOff } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -27,6 +29,10 @@ type Teacher = {
   photoUrl: string | null;
   description: string | null;
   academicAchievements: string[] | null;
+  subjects?: string[] | null;
+  sections?: string[] | null;
+  staffRole?: string | null;
+  isHidden?: boolean | null;
 };
 
 type TeacherWithStats = {
@@ -41,6 +47,8 @@ export default function TeachersPage() {
   const [isManagementOpen, setIsManagementOpen] = useState(false);
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [teacherToDelete, setTeacherToDelete] = useState<Teacher | null>(null);
+  const isItAdmin = user?.role === "admin";
+  const canSetScopes = isItAdmin || !!user?.canManageTeacherScopes;
 
   const { data: teachers, isLoading } = useQuery<Teacher[]>({
     queryKey: ["/api/teachers"],
@@ -109,7 +117,7 @@ export default function TeachersPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-2 min-w-0">
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight" data-testid="text-page-title">Teachers</h1>
-          <p className="text-base text-muted-foreground">Browse teacher profiles and student reviews</p>
+          <p className="text-base text-muted-foreground">Browse teacher profiles and student reviews · المدرّسون</p>
         </div>
         {user?.role === "admin" && (
           <Button onClick={handleAddTeacher} data-testid="button-add-teacher">
@@ -140,7 +148,7 @@ export default function TeachersPage() {
           {teachers.map((teacher) => (
             <Card
               key={teacher.id}
-              className="hover-elevate cursor-pointer"
+              className={`hover-elevate cursor-pointer ${teacher.staffRole === "principal" ? "border-amber-500/50" : ""}`}
               data-testid={`card-teacher-${teacher.id}`}
             >
               <Link href={`/teachers/${teacher.id}`}>
@@ -156,6 +164,16 @@ export default function TeachersPage() {
                       <h3 className="font-semibold text-lg mb-1 truncate" data-testid={`text-teacher-name-${teacher.id}`}>
                         {teacher.name}
                       </h3>
+                      {(teacher.staffRole === "principal" || teacher.staffRole === "teacher_admin" || teacher.isHidden) && (
+                        <div className="flex flex-wrap items-center gap-1 mb-2">
+                          <StaffRoleBadge role={teacher.staffRole} />
+                          {teacher.isHidden && canSetScopes && (
+                            <Badge variant="secondary" className="text-xs gap-1" data-testid={`badge-hidden-${teacher.id}`}>
+                              <EyeOff className="w-3 h-3" /> Hidden from students
+                            </Badge>
+                          )}
+                        </div>
+                      )}
                       
                       {teacher.academicAchievements && teacher.academicAchievements.length > 0 && (
                         <div className="flex flex-wrap gap-1 mb-2">
@@ -189,7 +207,7 @@ export default function TeachersPage() {
                     </div>
                   </div>
                   
-                  {user?.role === "admin" && (
+                  {canSetScopes && (
                     <div className="mt-4 pt-4 border-t flex gap-2">
                       <Button
                         variant="outline"
@@ -200,8 +218,9 @@ export default function TeachersPage() {
                         }}
                         data-testid={`button-edit-teacher-${teacher.id}`}
                       >
-                        Edit
+                        {isItAdmin ? "Edit" : "Set scope"}
                       </Button>
+                      {isItAdmin && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -213,6 +232,7 @@ export default function TeachersPage() {
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
+                      )}
                     </div>
                   )}
                 </CardContent>

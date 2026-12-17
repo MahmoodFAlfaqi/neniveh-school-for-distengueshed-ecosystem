@@ -107,6 +107,10 @@ const statements = [
   `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS classroom_rules text[]`,
   `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS admin_notes text`,
   `ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS teacher_profile_id varchar`,
+
+  // School staff roles (principal, teacher admins) and hiding staff from the Teachers list
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS staff_role text NOT NULL DEFAULT 'teacher'`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS is_hidden boolean NOT NULL DEFAULT false`,
 ];
 
 export async function ensureSchema() {

@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StaffRoleBadge } from "@/components/StaffRoleBadge";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +37,7 @@ type Teacher = {
   teacherId: string | null;
   claimedByUserId: string | null;
   isClaimed: boolean;
+  staffRole?: string | null;
 };
 
 type Review = {
@@ -364,6 +366,7 @@ export default function TeacherDetailPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <h1 className="text-2xl sm:text-3xl font-bold break-words min-w-0" data-testid="text-teacher-name">{teacher.name}</h1>
                 <div className="flex flex-wrap items-center gap-2">
+                  <StaffRoleBadge role={teacher.staffRole} />
                   {/* Claim status badge */}
                   {teacher.isClaimed && (
                     <Badge variant="outline" className="text-green-600 border-green-600" data-testid="badge-claimed">

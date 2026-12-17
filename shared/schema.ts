@@ -272,10 +272,19 @@ export const teachers = pgTable("teachers", {
   
   // Admin-only notes (visible only to admins)
   adminNotes: text("admin_notes"),
+
+  // School staff role, set only by the owner: "teacher", "teacher_admin" (school administrator)
+  // or "principal". Teacher admins and the principal manage schedules and teachers' scopes.
+  staffRole: text("staff_role").notNull().default("teacher"),
+  // Hidden from the Teachers list for students (teacher admins are hidden by default)
+  isHidden: boolean("is_hidden").notNull().default(false),
   
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+export const STAFF_ROLES = ["teacher", "teacher_admin", "principal"] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
 
 // Settings - for application-wide configuration
 export const settings = pgTable("settings", {

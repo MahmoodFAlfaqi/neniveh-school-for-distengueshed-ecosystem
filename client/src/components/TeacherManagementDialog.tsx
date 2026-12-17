@@ -10,6 +10,10 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { X, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useUser } from "@/hooks/use-user";
+import { STAFF_ROLE_LABELS } from "@/components/StaffRoleBadge";
 
 // Predefined subjects list
 const SUBJECTS = [
@@ -49,6 +53,8 @@ type Teacher = {
   academicAchievements: string[] | null;
   subjects?: string[] | null;
   sections?: string[] | null;
+  staffRole?: string | null;
+  isHidden?: boolean | null;
 };
 
 type TeacherManagementDialogProps = {
@@ -63,6 +69,13 @@ export function TeacherManagementDialog({
   teacher,
 }: TeacherManagementDialogProps) {
   const { toast } = useToast();
+  const { user } = useUser();
+  const isItAdmin = user?.role === "admin";
+  const isOwner = !!user?.isOwner;
+  // Teacher admins and the principal only set a teacher's scope (subjects and classes)
+  const scopeOnly = !!teacher && !isItAdmin;
+  const [staffRole, setStaffRole] = useState<string>(teacher?.staffRole || "teacher");
+  const [isHidden, setIsHidden] = useState<boolean>(!!teacher?.isHidden);
   const [name, setName] = useState(teacher?.name || "");
   const [photoUrl, setPhotoUrl] = useState(teacher?.photoUrl || "");
   const [description, setDescription] = useState(teacher?.description || "");
@@ -159,6 +172,8 @@ export function TeacherManagementDialog({
     setNewAchievement("");
     setSelectedSubjects(new Set(teacher?.subjects || []));
     setSelectedSections(new Set(teacher?.sections || []));
+    setStaffRole(teacher?.staffRole || "teacher");
+    setIsHidden(!!teacher?.isHidden);
   }, [open, teacher]);
 
   const resetForm = () => {
@@ -169,19 +184,27 @@ export function TeacherManagementDialog({
     setNewAchievement("");
     setSelectedSubjects(new Set());
     setSelectedSections(new Set());
+    setStaffRole("teacher");
+    setIsHidden(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const data = {
-      name,
-      photoUrl: photoUrl || null,
-      description: description || null,
-      academicAchievements: achievements.length > 0 ? achievements : null,
+    const scope = {
       subjects: selectedSubjects.size > 0 ? Array.from(selectedSubjects) : null,
       sections: selectedSections.size > 0 ? Array.from(selectedSections) : null,
     };
+    const data = scopeOnly
+      ? scope
+      : {
+          name,
+          photoUrl: photoUrl || null,
+          description: description || null,
+          academicAchievements: achievements.length > 0 ? achievements : null,
+          ...scope,
+          ...(isOwner ? { staffRole, isHidden } : {}),
+        };
 
     if (teacher) {
       updateMutation.mutate({ id: teacher.id, data });
@@ -219,12 +242,50 @@ export function TeacherManagementDialog({
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-teacher-management">
         <DialogHeader>
           <DialogTitle data-testid="text-dialog-title">
-            {teacher ? "Edit Teacher" : "Add New Teacher"}
+            {scopeOnly ? `Scope for ${teacher?.name}` : teacher ? "Edit Teacher" : "Add New Teacher"}
           </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit}>
           <div className="space-y-4 py-4">
+            {isOwner && (
+              <div className="space-y-3 rounded-md border p-3" data-testid="section-staff-role">
+                <div className="space-y-2">
+                  <Label>Staff role · الدور</Label>
+                  <Select
+                    value={staffRole}
+                    onValueChange={(value) => {
+                      setStaffRole(value);
+                      // Teacher admins start hidden from students' Teachers list; others start visible
+                      setIsHidden(value === "teacher_admin");
+                    }}
+                  >
+                    <SelectTrigger data-testid="select-staff-role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(STAFF_ROLE_LABELS).map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Teacher admins and the principal can edit schedules and set each teacher's subjects and classes.
+                    Only you (the owner) can give these roles.
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="staff-hidden" className="font-normal">
+                    Hide from the students' Teachers list
+                  </Label>
+                  <Switch id="staff-hidden" checked={isHidden} onCheckedChange={setIsHidden} data-testid="switch-staff-hidden" />
+                </div>
+              </div>
+            )}
+
+            {!scopeOnly && (<>
             <div className="space-y-2">
               <Label htmlFor="name">Name *</Label>
               <Input
@@ -308,6 +369,8 @@ export function TeacherManagementDialog({
               )}
             </div>
 
+            </>)}
+
             <div className="space-y-2">
               <Label>Subjects Taught</Label>
               <div className="grid grid-cols-2 gap-3">
@@ -375,7 +438,7 @@ export function TeacherManagementDialog({
           </div>
 
           <DialogFooter className="gap-2">
-            {teacher && (
+            {teacher && isItAdmin && (
               <Button
                 type="button"
                 variant="destructive"
@@ -399,7 +462,7 @@ export function TeacherManagementDialog({
               disabled={createMutation.isPending || updateMutation.isPending}
               data-testid="button-submit-teacher"
             >
-              {teacher ? "Update" : "Create"} Teacher
+              {scopeOnly ? "Save scope" : teacher ? "Update Teacher" : "Create Teacher"}
             </Button>
           </DialogFooter>
         </form>

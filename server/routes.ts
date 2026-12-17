@@ -34,6 +34,7 @@ import { requireModeration, moderateContentEnhanced, calculatePunishment } from 
 import { uploadSingle, getMediaType, serveUpload, deleteUploadedFile } from "./upload";
 import { registerComplaintRoutes, allowWhileWaiting, getSiteMode } from "./complaints";
 import { registerFormRoutes } from "./forms";
+import { staffAccessFor, isStaffRole } from "./staff";
 
 // Authentication middleware (allows both logged-in users and visitors)
 function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -221,6 +222,17 @@ function toPublicUser(user: User) {
 function toPublicTeacher<T extends { teacherId: string | null; adminNotes: string | null }>(teacher: T) {
   const { teacherId, adminNotes, ...rest } = teacher;
   return { ...rest, hasTeacherId: !!teacherId };
+}
+
+const SCHEDULE_EDITORS_ONLY = "Only teacher admins, the principal and the owner can edit schedules";
+
+// Principal first, then teacher admins, then teachers (each group in its original order)
+function sortStaffFirst<T extends { staffRole: string }>(list: T[]): T[] {
+  const rank = (r: string) => (r === "principal" ? 0 : r === "teacher_admin" ? 1 : 2);
+  return list
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => rank(a.t.staffRole) - rank(b.t.staffRole) || a.i - b.i)
+    .map(({ t }) => t);
 }
 
 // Session fixation protection: issue a fresh session id on every login
@@ -896,8 +908,16 @@ console.log("[AUTH] Session set:", req.session.userId);
       }
       
       const { password, ...userWithoutPassword } = user;
-      const ownerId = user.role === "admin" ? await storage.getOwnerId() : null;
-      res.json({ ...userWithoutPassword, isOwner: ownerId === user.id });
+      const access = await staffAccessFor(req);
+      res.json({
+        ...userWithoutPassword,
+        isOwner: access.isOwner,
+        staffRole: access.staffRole,
+        isPrincipal: access.isPrincipal,
+        isTeacherAdmin: access.isTeacherAdmin,
+        canEditSchedules: access.canEditSchedules,
+        canManageTeacherScopes: access.canManageTeacherScopes,
+      });
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch user" });
     }
@@ -2182,10 +2202,8 @@ console.log("[AUTH] Session set:", req.session.userId);
     try {
       const scheduleData = insertScheduleSchema.parse(req.body);
       
-      // Verify user has access to the section
-      const hasAccess = await storage.hasAccessToScope(req.session.userId!, scheduleData.scopeId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "You need the section key to create/edit schedules" });
+      if (!(await staffAccessFor(req)).canEditSchedules) {
+        return res.status(403).json({ message: SCHEDULE_EDITORS_ONLY });
       }
       
       const schedule = await storage.createSchedule(scheduleData);
@@ -2217,10 +2235,8 @@ console.log("[AUTH] Session set:", req.session.userId);
         return res.status(400).json({ message: "Teacher name, subject, and scope ID required" });
       }
       
-      // Verify user has access to the section
-      const hasAccess = await storage.hasAccessToScope(req.session.userId!, scopeId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "You need the section key to edit schedules" });
+      if (!(await staffAccessFor(req)).canEditSchedules) {
+        return res.status(403).json({ message: SCHEDULE_EDITORS_ONLY });
       }
       
       const schedule = await storage.updateSchedule(req.params.id, scopeId, teacherName, subject);
@@ -2245,12 +2261,8 @@ console.log("[AUTH] Session set:", req.session.userId);
         return res.status(400).json({ message: "Updates must be an array" });
       }
 
-      // Verify user has access to the section or is admin
-      const user = await storage.getUser(req.session.userId!);
-      const hasAccess = user?.role === "admin" || await storage.hasAccessToScope(req.session.userId!, scopeId);
-      
-      if (!hasAccess) {
-        return res.status(403).json({ message: "You need the section key or admin privileges to edit schedules" });
+      if (!(await staffAccessFor(req)).canEditSchedules) {
+        return res.status(403).json({ message: SCHEDULE_EDITORS_ONLY });
       }
 
       await storage.bulkUpdateSchedules(scopeId, updates);
@@ -2271,11 +2283,23 @@ console.log("[AUTH] Session set:", req.session.userId);
       // Auto-generate teacherId for teacher registration (like student IDs)
       const teacherId = `T${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
       console.log("[TEACHER CREATE] Generated teacherId:", teacherId);
+
+      // Only the owner gives the teacher admin / principal roles
+      const { isOwner } = await staffAccessFor(req);
+      const requestedRole = isOwner && isStaffRole(req.body?.staffRole) ? req.body.staffRole : "teacher";
+      const staffFields = {
+        staffRole: requestedRole,
+        // Teacher admins are hidden from students' Teachers list unless the owner says otherwise
+        isHidden: isOwner && typeof req.body?.isHidden === "boolean" ? req.body.isHidden : requestedRole === "teacher_admin",
+      };
       
       const teacher = await storage.createTeacher({
         ...teacherData,
+        ...staffFields,
         teacherId,
         isClaimed: false,
+        claimedByUserId: null,
+        userId: null,
       });
       console.log("[TEACHER CREATE] Success:", teacher.id, "teacherId:", teacherId);
       res.json(teacher);
@@ -2295,11 +2319,14 @@ console.log("[AUTH] Session set:", req.session.userId);
   // Get all teachers
   app.get("/api/teachers", requireAuth, async (req, res) => {
     try {
-      const teachers = await storage.getTeachers();
-      if (await isAdminSession(req)) {
-        return res.json(teachers);
+      const all = sortStaffFirst(await storage.getTeachers());
+      const access = await staffAccessFor(req);
+      if (access.isItAdmin) {
+        return res.json(all);
       }
-      res.json(teachers.map(toPublicTeacher));
+      // Teacher admins and the principal see everyone (to set scopes); others don't see hidden staff
+      const visible = access.isTeacherAdmin ? all : all.filter((t) => !t.isHidden);
+      res.json(visible.map(toPublicTeacher));
     } catch (error) {
       console.error("[TEACHER GET] Error:", error instanceof Error ? error.message : String(error));
       console.error("[TEACHER GET] Full error:", error);
@@ -2328,9 +2355,14 @@ console.log("[AUTH] Session set:", req.session.userId);
   });
 
   // Update teacher (admin only) - Cannot edit if profile is claimed
-  app.patch("/api/teachers/:id", requireAdmin, async (req, res) => {
+  app.patch("/api/teachers/:id", requireAuth, async (req, res) => {
     try {
       console.log("[TEACHER UPDATE] Updating teacher:", req.params.id);
+
+      const access = await staffAccessFor(req);
+      if (!access.canManageTeacherScopes) {
+        return res.status(403).json({ message: "Only admins, teacher admins and the principal can change teachers" });
+      }
       
       // Check if profile is claimed - admins cannot edit claimed profiles
       const existingTeacher = await storage.getTeacher(req.params.id);
@@ -2338,21 +2370,43 @@ console.log("[AUTH] Session set:", req.session.userId);
         return res.status(404).json({ message: "Teacher not found" });
       }
       
-      // Admins always control subject/section assignment and admin notes.
-      // Personal fields of a claimed profile belong to the teacher.
-      const adminFields = ["subjects", "sections", "adminNotes"] as const;
+      // Scope (subjects and classes) is set by IT admins, teacher admins and the principal.
+      // Admin notes and personal fields are for IT admins; personal fields of a claimed
+      // profile belong to the teacher. Staff role and hiding are for the owner only.
+      const scopeFields = ["subjects", "sections"] as const;
+      const adminFields = [...scopeFields, "adminNotes"] as const;
       const personalFields = ["name", "photoUrl", "description", "academicAchievements", "classroomRules"] as const;
-      const allowed: readonly string[] = existingTeacher.isClaimed ? adminFields : [...adminFields, ...personalFields];
+      let allowed: string[];
+      if (access.isItAdmin) {
+        allowed = existingTeacher.isClaimed ? [...adminFields] : [...adminFields, ...personalFields];
+      } else {
+        allowed = [...scopeFields];
+      }
       const updates: Record<string, unknown> = {};
       for (const key of allowed) {
         if (req.body[key] !== undefined) updates[key] = req.body[key];
+      }
+      for (const key of ["subjects", "sections"]) {
+        const value = updates[key];
+        if (value !== undefined && value !== null && !(Array.isArray(value) && value.every((v) => typeof v === "string"))) {
+          return res.status(400).json({ message: `${key} must be a list` });
+        }
+      }
+      if (access.isOwner) {
+        if (req.body.staffRole !== undefined) {
+          if (!isStaffRole(req.body.staffRole)) {
+            return res.status(400).json({ message: "Staff role must be teacher, teacher_admin or principal" });
+          }
+          updates.staffRole = req.body.staffRole;
+        }
+        if (typeof req.body.isHidden === "boolean") updates.isHidden = req.body.isHidden;
       }
       const teacher = await storage.updateTeacher(req.params.id, updates);
       if (!teacher) {
         return res.status(404).json({ message: "Teacher not found" });
       }
       console.log("[TEACHER UPDATE] Success");
-      res.json(teacher);
+      res.json(access.isItAdmin ? teacher : toPublicTeacher(teacher));
     } catch (error) {
       console.error("[TEACHER UPDATE] Error:", error instanceof Error ? error.message : String(error));
       console.error("[TEACHER UPDATE] Full error:", error);

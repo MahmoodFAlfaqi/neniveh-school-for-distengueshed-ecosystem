@@ -59,6 +59,7 @@ type User = {
   className: string | null;
   role: "student" | "admin" | "teacher";
   teacherProfileId?: string | null;
+  canEditSchedules?: boolean;
 };
 
 type Scope = {
@@ -132,14 +133,32 @@ export default function SchedulePage() {
 
   // For teachers: get all their assigned class sections
   const teacherSections = teacherProfile?.sections || [];
-  
-  // For teachers: set default section when sections load
-  const currentSection = selectedTeacherSection || (teacherSections.length > 0 ? teacherSections[0] : null);
 
-  // Find user's class scope - for students/admins use grade/className, for teachers use selected section
-  const isTeacher = user?.role === "teacher";
+  // Only teacher admins, the principal and the owner edit schedules; they can open any class
+  const isEditor = !!user?.canEditSchedules;
+  const allSections = useMemo(
+    () =>
+      (scopes ?? [])
+        .filter((s) => s.type === "section" && s.name.startsWith("Class "))
+        .map((s) => s.name.slice("Class ".length))
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+    [scopes],
+  );
+  const pickableSections = isEditor ? allSections : teacherSections;
+  const ownSection = user?.grade && user?.className ? `${user.grade}-${user.className}` : null;
   
-  const classScope = isTeacher && currentSection
+  // Default class: the editor's own class if they have one, else the first in the list
+  const currentSection =
+    selectedTeacherSection ||
+    (isEditor && ownSection && allSections.includes(ownSection) ? ownSection : null) ||
+    (teacherSections.length > 0 && teacherSections[0]) ||
+    (pickableSections.length > 0 ? pickableSections[0] : null);
+
+  // Find user's class scope - for students use grade/className, for teachers and editors the picked class
+  const isTeacher = user?.role === "teacher";
+  const usesPicker = isTeacher || isEditor;
+  
+  const classScope = usesPicker && currentSection
     ? scopes?.find((s) => s.name === `Class ${currentSection}`)
     : scopes?.find((s) => s.name === `Class ${user?.grade}-${user?.className}`);
 
@@ -160,7 +179,7 @@ export default function SchedulePage() {
   });
 
   // Check if user can edit (admin, teacher, or has access to class scope)
-  const canEdit = user?.role === "admin" || user?.role === "teacher" || digitalKeys.some(key => key.scopeId === classScope?.id);
+  const canEdit = isEditor;
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -234,8 +253,8 @@ export default function SchedulePage() {
 
   // Get teachers who teach the selected subject in the user's section
   const getTeachersForSubjectAndSection = (subject: string | null): Teacher[] => {
-    if (!subject || !user?.grade || !user?.className) return [];
-    const userSection = `${user.grade}-${user.className}`;
+    const userSection = usesPicker ? currentSection : ownSection;
+    if (!subject || !userSection) return [];
     return teachers.filter(
       (teacher) =>
         teacher.subjects?.includes(subject) &&
@@ -290,7 +309,7 @@ export default function SchedulePage() {
   }
 
   // Teachers see a different view - they don't need grade/className
-  if (!isTeacher && (!user?.grade || !user?.className)) {
+  if (!usesPicker && (!user?.grade || !user?.className)) {
     return (
       <div className="h-full overflow-y-auto">
         <div className="max-w-7xl mx-auto p-6">
@@ -309,7 +328,7 @@ export default function SchedulePage() {
   }
   
   // Teachers without assigned sections see a different message
-  if (isTeacher && teacherSections.length === 0) {
+  if (isTeacher && !isEditor && teacherSections.length === 0) {
     return (
       <div className="h-full overflow-y-auto">
         <div className="max-w-7xl mx-auto p-6">
@@ -340,13 +359,13 @@ export default function SchedulePage() {
               {isTeacher ? (
                 <>Teaching {teacherSections.length} class{teacherSections.length !== 1 ? "es" : ""} • {teacherProfile?.subjects?.join(", ") || "No subjects assigned"}</>
               ) : (
-                <>Class {user.grade}-{user.className} • {relevantEvents.length} upcoming events</>
+                <>Class {usesPicker ? currentSection : `${user.grade}-${user.className}`} • {relevantEvents.length} upcoming events</>
               )}
             </p>
           </div>
           
           {/* Section selector for teachers */}
-          {isTeacher && teacherSections.length > 0 && (
+          {usesPicker && pickableSections.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">Viewing:</span>
               <Select
@@ -361,7 +380,7 @@ export default function SchedulePage() {
                   <SelectValue placeholder="Select class" />
                 </SelectTrigger>
                 <SelectContent>
-                  {teacherSections.map((section) => (
+                  {pickableSections.map((section) => (
                     <SelectItem key={section} value={section}>
                       Class {section}
                     </SelectItem>
