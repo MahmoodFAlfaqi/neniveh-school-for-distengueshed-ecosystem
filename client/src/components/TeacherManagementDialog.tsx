@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -82,19 +82,22 @@ export function TeacherManagementDialog({
       const res = await apiRequest("POST", "/api/teachers", data);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (created: { teacherId?: string | null; name?: string }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/teachers"] });
       toast({
-        title: "Success",
-        description: "Teacher created successfully",
+        title: "Teacher added",
+        description: created?.teacherId
+          ? `Sign-up ID for ${created.name}: ${created.teacherId}. Give it to the teacher; they register at /auth?staff → Teacher. You can see it again on their profile.`
+          : "Teacher created successfully",
+        duration: 60000,
       });
       onOpenChange(false);
       resetForm();
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: "Failed to create teacher",
+        description: error.message || "Failed to create teacher",
         variant: "destructive",
       });
     },
@@ -114,10 +117,10 @@ export function TeacherManagementDialog({
       onOpenChange(false);
       resetForm();
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: "Failed to update teacher",
+        description: error.message || "Failed to update teacher",
         variant: "destructive",
       });
     },
@@ -145,6 +148,18 @@ export function TeacherManagementDialog({
       });
     },
   });
+
+  // Fill the form with the chosen teacher each time the dialog opens (empty for a new one)
+  useEffect(() => {
+    if (!open) return;
+    setName(teacher?.name || "");
+    setPhotoUrl(teacher?.photoUrl || "");
+    setDescription(teacher?.description || "");
+    setAchievements(teacher?.academicAchievements || []);
+    setNewAchievement("");
+    setSelectedSubjects(new Set(teacher?.subjects || []));
+    setSelectedSections(new Set(teacher?.sections || []));
+  }, [open, teacher]);
 
   const resetForm = () => {
     setName("");

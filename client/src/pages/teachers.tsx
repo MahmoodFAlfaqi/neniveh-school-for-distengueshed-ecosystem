@@ -105,10 +105,10 @@ export default function TeachersPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 max-w-7xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-2">
-          <h1 className="text-4xl font-bold tracking-tight" data-testid="text-page-title">Teachers</h1>
+    <div className="container mx-auto p-4 sm:p-6 max-w-7xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-2 min-w-0">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight" data-testid="text-page-title">Teachers</h1>
           <p className="text-base text-muted-foreground">Browse teacher profiles and student reviews</p>
         </div>
         {user?.role === "admin" && (

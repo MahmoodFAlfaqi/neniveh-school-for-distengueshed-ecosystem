@@ -94,6 +94,19 @@ const statements = [
   // Columns added after the tables were first created
   `ALTER TABLE forms ADD COLUMN IF NOT EXISTS allow_edits boolean NOT NULL DEFAULT false`,
   `ALTER TABLE forms ADD COLUMN IF NOT EXISTS confirmation_message text`,
+
+  // Teacher profiles and teacher accounts (older databases may miss some of these columns)
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS teacher_id text`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS claimed_by_user_id varchar`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS is_claimed boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS photo_url text`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS description text`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS academic_achievements text[]`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS subjects text[]`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS sections text[]`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS classroom_rules text[]`,
+  `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS admin_notes text`,
+  `ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS teacher_profile_id varchar`,
 ];
 
 export async function ensureSchema() {

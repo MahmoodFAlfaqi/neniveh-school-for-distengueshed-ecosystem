@@ -2287,7 +2287,8 @@ console.log("[AUTH] Session set:", req.session.userId);
       console.error("[TEACHER CREATE] Database error:", error instanceof Error ? error.message : String(error));
       console.error("[TEACHER CREATE] Full error:", error);
       const errorMsg = error instanceof Error ? error.message : "Unknown error";
-      res.status(500).json({ message: "Failed to create teacher" });
+      // Admin-only route: show the reason so the admin can report it
+      res.status(500).json({ message: `Failed to create teacher: ${errorMsg}` });
     }
   });
   
