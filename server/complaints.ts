@@ -19,7 +19,9 @@ import { complaintCategoryEnum, complaintStatusEnum } from "@shared/schema";
  *  5. Per-IP rate limits on the endpoints.
  *
  * One complaint per sender: we keep an HMAC of the IP (IPv6 by its /64 network, since one
- * device can rotate through many addresses inside it), never the IP itself.
+ * device can rotate through many addresses inside it), never the IP itself. An admin can reset
+ * the limit: that clears the stored hashes, so everyone who already sent one may send one more,
+ * and everyone else still gets exactly one.
  */
 
 export const POW_BITS = 19;
@@ -353,6 +355,18 @@ export function registerComplaintRoutes(app: Express, { requireAdmin, requireOwn
     } catch (error) {
       console.error("Failed to update complaint:", error);
       res.status(500).json({ message: "Failed to update complaint" });
+    }
+  });
+
+  // Lets everyone who already sent a complaint send one more. Complaints are kept.
+  app.post("/api/admin/complaints/reset-limit", requireAdmin, async (_req, res) => {
+    try {
+      const released = await storage.releaseComplaintSenders();
+      console.log(`[COMPLAINTS] Limit reset by an admin: ${released} sender(s) can send again`);
+      res.json({ released });
+    } catch (error) {
+      console.error("Failed to reset the complaint limit:", error);
+      res.status(500).json({ message: "Failed to reset the complaint limit" });
     }
   });
 

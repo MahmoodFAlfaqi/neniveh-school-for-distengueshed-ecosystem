@@ -94,7 +94,7 @@ import {
   formAnswers,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, sql, inArray, getTableColumns } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, getTableColumns, isNotNull } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { randomInt } from "crypto";
 
@@ -287,6 +287,7 @@ export interface IStorage {
   getComplaints(): Promise<Omit<Complaint, "ipHash">[]>;
   updateComplaint(id: string, updates: { status?: ComplaintStatus; adminNotes?: string | null }): Promise<Complaint | undefined>;
   deleteComplaint(id: string): Promise<boolean>;
+  releaseComplaintSenders(): Promise<number>;
 
   // Forms & polls
   createForm(data: InsertForm, questions: Omit<InsertFormQuestion, "formId" | "position">[]): Promise<Form>;
@@ -2586,6 +2587,17 @@ export class DatabaseStorage implements IStorage {
   async deleteComplaint(id: string): Promise<boolean> {
     const deleted = await db.delete(complaints).where(eq(complaints.id, id)).returning({ id: complaints.id });
     return deleted.length > 0;
+  }
+
+  // Unlinks every complaint from its sender (keeps the complaints), so each earlier sender
+  // may send one more. Returns how many senders were released.
+  async releaseComplaintSenders(): Promise<number> {
+    const released = await db
+      .update(complaints)
+      .set({ ipHash: null })
+      .where(isNotNull(complaints.ipHash))
+      .returning({ id: complaints.id });
+    return released.length;
   }
 
   // ==================== FORMS & POLLS ====================

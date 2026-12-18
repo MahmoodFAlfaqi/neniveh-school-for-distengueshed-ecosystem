@@ -295,14 +295,14 @@ export const settings = pgTable("settings", {
 });
 
 // Anonymous complaints. No account needed; one per sender, tracked by a keyed hash of the IP
-// (the raw IP is never stored).
+// (the raw IP is never stored). An admin's reset clears the hashes so earlier senders can send again.
 export const complaints = pgTable("complaints", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   category: complaintCategoryEnum("category").notNull().default("other"),
   subject: text("subject"),
   message: text("message").notNull(),
   grade: integer("grade"), // optional, 1-6
-  ipHash: text("ip_hash").notNull().unique(),
+  ipHash: text("ip_hash").unique(), // null after a reset: the complaint no longer blocks its sender
   status: complaintStatusEnum("status").notNull().default("new"),
   adminNotes: text("admin_notes"),
   createdAt: timestamp("created_at").notNull().defaultNow(),

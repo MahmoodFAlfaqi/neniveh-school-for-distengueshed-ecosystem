@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { ar as arLocale } from "date-fns/locale";
-import { MessageSquareWarning, Trash2 } from "lucide-react";
+import { MessageSquareWarning, RotateCcw, Trash2 } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -153,9 +153,16 @@ export default function AdminComplaintsPage() {
 
   const shown = filter === "all" ? complaints : complaints.filter((c) => c.status === filter);
 
+  const { toast } = useToast();
+  const resetLimit = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/admin/complaints/reset-limit")).json() as Promise<{ released: number }>,
+    onSuccess: ({ released }) => toast({ title: t("complaints.reset.done", { n: released }) }),
+    onError: (error: Error) => toast({ title: t("common.error"), description: error.message, variant: "destructive" }),
+  });
+
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
           <MessageSquareWarning className="h-6 w-6" aria-hidden="true" />
         </div>
@@ -163,6 +170,21 @@ export default function AdminComplaintsPage() {
           <h1 className="text-2xl font-bold sm:text-3xl">{t("complaints.title")}</h1>
           <p className="text-sm text-muted-foreground">{t("complaints.subtitle")}</p>
         </div>
+        {canEdit && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="ms-auto shrink-0"
+            disabled={resetLimit.isPending}
+            onClick={() => {
+              if (window.confirm(t("complaints.reset.confirm"))) resetLimit.mutate();
+            }}
+            data-testid="button-reset-complaint-limit"
+          >
+            <RotateCcw className="me-1 h-4 w-4" aria-hidden="true" />
+            {t("complaints.reset")}
+          </Button>
+        )}
       </div>
 
       {!canEdit && user && (

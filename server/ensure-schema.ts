@@ -94,6 +94,8 @@ const statements = [
   // Columns added after the tables were first created
   `ALTER TABLE forms ADD COLUMN IF NOT EXISTS allow_edits boolean NOT NULL DEFAULT false`,
   `ALTER TABLE forms ADD COLUMN IF NOT EXISTS confirmation_message text`,
+  // Resetting the complaint limit clears ip_hash, so it may be empty
+  `ALTER TABLE IF EXISTS complaints ALTER COLUMN ip_hash DROP NOT NULL`,
 
   // Teacher profiles and teacher accounts (older databases may miss some of these columns)
   `ALTER TABLE IF EXISTS teachers ADD COLUMN IF NOT EXISTS teacher_id text`,
